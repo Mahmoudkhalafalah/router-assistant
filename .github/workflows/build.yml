@@ -74,7 +74,9 @@ jobs:
           umask 077
           export KEYSTORE="$RUNNER_TEMP/key.jks"
           trap 'rm -f "$KEYSTORE"' EXIT
-          printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          # A copy from a phone can bring spaces or line breaks along.
+          KEYSTORE_PASS=$(printf %s "$KEYSTORE_PASS" | tr -d '[:space:]')
+          printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE"
           tools/build-apk.sh
       - name: Publish it when this version has no release yet
         if: env.HAS_KEY == 'true'
