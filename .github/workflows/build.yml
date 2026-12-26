@@ -1,0 +1,92 @@
+name: Build and release
+
+# Every push is tested. On main, a version that has no release yet is built, signed and published.
+# To publish a new version: raise versionCode and versionName in app/src/main/AndroidManifest.xml
+# and VERSION in core/src/main/kotlin/ra/Engine.kt, then push to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Get the Android build tools
+        run: tools/ci-setup.sh
+      - name: Test the engine and every router adapter
+        run: ./gradlew :core:test
+      - name: Build the app without a signature
+        run: tools/build-apk.sh
+      - name: Test the Android part on simulated Android 8 and 14
+        run: ./gradlew -p tools/android-test test
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # to publish the release
+    env:
+      HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASS != '' }}
+    steps:
+      - name: Say so when the signing key is missing
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::The secrets KEYSTORE_BASE64 and KEYSTORE_PASS are not set, so nothing was signed or published."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Get the Android build tools
+        if: env.HAS_KEY == 'true'
+        run: tools/ci-setup.sh
+      - name: Build and sign the app
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          GRADLE: ./gradlew
+        run: |
+          umask 077
+          export KEYSTORE="$RUNNER_TEMP/key.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          tools/build-apk.sh
+      - name: Publish it when this version has no release yet
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
+          file="router-assistant-$version.apk"
+          cp app/build/apk/router-assistant.apk "$file"
+          sha256sum "$file" | tee -a "$GITHUB_STEP_SUMMARY"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version $version is already published. Raise the version to publish a new one." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            gh release create "v$version" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Router Assistant $version" --notes-file RELEASE_NOTES.md
+          fi

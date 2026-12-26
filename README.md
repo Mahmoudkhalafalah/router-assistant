@@ -1,0 +1,43 @@
+# Router Assistant
+
+An Android app (8.0 and newer) for one's own home Wi-Fi: heat map, channel check, devices, data use, blocking, limits, router settings, speed test and outages. English screens. Everything stays on the phone.
+
+## Parts
+- `core`: Kotlin without Android. The engine (`Engine.kt`), the advice, the counting, and one adapter for each kind of router in `router/`.
+- `app`: the thin Android part (`ra.app`), and the screens in `app/src/main/assets/web` (plain HTML, CSS and JavaScript in a web view that loads nothing from outside).
+- `tools`: `build-apk.sh`, the test of the Android part on a simulated phone (`android-test`), and the test of the screens (`screen-test`).
+
+## Kinds of routers
+Each adapter says what it can do in `caps`, and the screens show only that. None has been tried on a real router yet. They follow public documentation and other open projects, named in each file.
+
+| Kind | Read | Block devices | Change Wi-Fi | Restart |
+|---|---|---|---|---|
+| ZTE, newer pages | yes | yes | yes | yes |
+| ZTE, older pages | yes | yes | yes | yes |
+| ZTE, app-style pages (SR series) | yes | no | no | no |
+| Huawei home (HG, DG) | yes | no | no | yes |
+| Huawei mobile (4G, 5G) | yes | yes | name, password | yes |
+| TP-Link Archer | yes | yes | yes | yes |
+| TP-Link VDSL, 4G and provider routers | yes | no | switch only | yes |
+| OpenWrt | yes | yes | yes | yes |
+| MikroTik | yes | yes | yes | yes |
+| Xiaomi | yes | yes | yes | yes |
+
+To add one: implement `Family` and `RouterAdapter`, list it in `Families.kt`, and write a simulated router with tests in `core/src/test`. The in-app "Router check" report gives the facts that are needed.
+
+## Build and test
+- `./gradlew :core:test`: the engine and all adapters against simulated routers.
+- `./gradlew :core:dev`: the screens on a desktop at http://127.0.0.1:8123, with a demo and a simulated router. `-Pdev="8123 app/src/main/assets/web openwrt"` picks another router.
+- `tools/build-apk.sh`: the signed APK. Its first lines say what it needs. A new version installs over an old one only when the same key signs both. Without a key it makes an unsigned file for the tests.
+- `./gradlew -p tools/android-test test`: the Android part on simulated Android 8 and 14. Run `tools/build-apk.sh` first.
+
+## Releases
+GitHub Actions tests every push. On `main` it also builds and signs the app, and publishes it under Releases when that version has none yet. For a new version, raise `versionCode` and `versionName` in `app/src/main/AndroidManifest.xml` and `VERSION` in `core/src/main/kotlin/ra/Engine.kt`, write what changed in `RELEASE_NOTES.md`, and push.
+
+The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASS`, never in the files. GitHub doesn't show a secret again, so keep a copy of the key elsewhere.
+
+## Rules the app keeps
+It works only on the network that the phone is on. It asks before every change on the router and keeps what is needed to undo it. It never guesses a password: a refused one is not tried again. The router password is kept only if the person chooses so, encrypted with a key in the phone's own key store.
+
+## Other people's work
+qrcode-generator (MIT), Figtree (OFL 1.1), the maker names from oui-data (BSD 2-Clause), Kotlin standard library (Apache 2.0).

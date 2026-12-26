@@ -1,0 +1,8 @@
+build/
+.gradle/
+*.jks
+*.keystore
+key-password.txt
+sdk/
+node_modules/
+.kotlin/

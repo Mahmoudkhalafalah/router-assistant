@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="plan">#142D66</color>
+    <color name="back">#F3F5FA</color>
+    <color name="card">#FFFFFF</color>
+    <style name="App" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:statusBarColor">@color/plan</item>
+        <item name="android:navigationBarColor">@color/card</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#2450B8</item>
+    </style>
+    <style name="Page" parent="android:Theme.DeviceDefault.Light">
+        <item name="android:colorAccent">#2450B8</item>
+    </style>
+</resources>
