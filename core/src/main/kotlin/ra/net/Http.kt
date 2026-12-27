@@ -1,5 +1,6 @@
 package ra.net
 
+import ra.Json
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -27,7 +28,7 @@ class Http(val base: String, private val open: (URL) -> HttpURLConnection = { it
     val host: String = URL(base).host
     val secure = base.startsWith("https")
     val cookies = LinkedHashMap<String, String>()
-    /** Method, path and status of each request, without bodies: used by the router check report. */
+    /** Method, path, status and shape of each answer, never what is in it: used by the router check report. */
     val log = ArrayList<String>()
 
     fun get(path: String, headers: Map<String, String> = emptyMap(), follow: Boolean = true) = send("GET", path, null, null, headers, follow)
@@ -56,11 +57,20 @@ class Http(val base: String, private val open: (URL) -> HttpURLConnection = { it
             h.entries.filter { it.key.equals("Set-Cookie", true) }.flatMap { it.value }.forEach(::cookie)
             val stream = try { if (code >= 400) c.errorStream else c.inputStream } catch (e: IOException) { c.errorStream }
             val bytes = stream?.use { readLimited(it) } ?: ByteArray(0)
-            if (log.size < 400) log += "$method ${url.path.replace(Regex(";stok=[^/]*"), ";stok=***")}${tagOf(url.query)} $code ${bytes.size}B"
+            if (log.size < 400) log += "$method ${url.path.replace(Regex(";stok=[^/]*"), ";stok=***")}${tagOf(url.query)} $code ${bytes.size}B ${shape(bytes)}".trim()
             val loc = h.entries.firstOrNull { it.key.equals("Location", true) }?.value?.firstOrNull()
             if (follow && code in 300..399 && loc != null && hops < 4) return send("GET", URL(url, loc).toString(), null, null, headers, true, hops + 1)
             return Resp(code, bytes, h, url.toString())
         } finally { c.disconnect() }
+    }
+
+    /** What kind of answer it is. Of JSON only the names of the fields, and none that could be an address or a number of a device. */
+    private fun shape(b: ByteArray): String {
+        val t = String(b, 0, minOf(b.size, 200_000), Charsets.UTF_8).trim()
+        if (t.isEmpty()) return ""
+        val j = t.indexOf('{').takeIf { it in 0..60 && !t.startsWith("<") }?.let { try { Json.obj(t.substring(it)) } catch (e: Exception) { null } }
+        if (j != null) return j.keys.filter { Regex("[A-Za-z_][A-Za-z0-9_]{0,30}").matches(it) && !Regex("[0-9A-Fa-f]{8,}").containsMatchIn(it) }.let { k -> "{" + k.take(8).joinToString(" ") + (if (j.size > 8) " …" else "") + "}" }
+        return when { t.startsWith("[") -> "list"; t.startsWith("<?xml") -> "xml"; Regex("^(<!--.*?-->\\s*)?<(!doctype|html)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).containsMatchIn(t) -> "page"; t.startsWith("<") -> "markup"; else -> "text" }
     }
 
     private fun readLimited(s: java.io.InputStream): ByteArray {

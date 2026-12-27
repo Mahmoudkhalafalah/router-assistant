@@ -46,6 +46,21 @@ class EngineTest {
         assertEquals(0, s.trespass); assertTrue(s.writes.isEmpty()); e.close()
     }
 
+    /** The report has to tell which kind of page a router has, without what is in it. */
+    @Test fun reportOfAnUnknownRouter(): Unit = object : Sim() { override fun handle(r: SimRequest) = when (r.path) {
+        "/" -> SimReply("<html><head><title>x</title><script src=js/app.1a2b.js></script></head><body><div id=\"app\">Serial FHTT99999999</div></body></html>")
+        "/js/app.1a2b.js" -> SimReply("const a='/api/v9/state';f(\"get_line_state\",'SECRETWORD')", type = "application/javascript")
+        "/api/system/deviceinfo" -> SimReply("{\"zz\":\"FHTT99999999\",\"025E00000001\":1}"); else -> SimReply("", 404) } }.use { s ->
+        val e = engine(phone(s)); val r = e.o("report.make").s("text")!!; e.close()
+        for (x in listOf("not recognised", "file: js/app.1a2b.js", "part: app", "app.1a2b.js: /api/v9/state", "app.1a2b.js: get_line_state")) assertTrue(x in r, "$x\n$r"); for (x in listOf("FHTT", "SECRETWORD", "025E")) assertFalse(x in r, "$x\n$r")
+    }
+    /** A sign-in that failed is what a report is most needed for. */
+    @Test fun reportTellsOfTheLastSignIn(): Unit = FiberHomeSim().use { s ->
+        val e = engine(phone(s)); assertFailsWith<RouterException> { e.signIn(FiberHomeFamily.id, "nope", user = "owner") }
+        val r = e.o("report.make").s("text")!!; assertTrue("Last sign-in failed" in r && "POST /cgi-bin/ajax 200" in r && "login_result" in r && "User name given: yes" in r, r); for (x in listOf("nope", "owner")) assertFalse(x in r, r); assertEquals(1, s.signIns)
+        e.signIn(FiberHomeFamily.id, user = "owner"); assertFalse("Last sign-in failed" in e.o("report.make").s("text")!!); e.close()
+    }
+
     @Test fun wrongPasswordIsTriedOnce(): Unit = ZteNewSim().use { s ->
         val p = phone(s); val e = engine(p)
         val x = assertFailsWith<RouterException> { e.signIn("zte-new", "nope") }; assertEquals(RouterException.Code.WRONG_PASSWORD, x.code)

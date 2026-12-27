@@ -130,6 +130,8 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
             "maker" to i?.maker, "upnp" to (i != null), "secure" to f.base.startsWith("https"), "wifi" to w.ssid, "known" to (settings().s("base") == f.base))
     }
     private var lastFound: Families.Found? = null
+    /** For the router check, when the last sign-in failed. */
+    private var lastTry: List<String>? = null
     private fun privateHost(h: String): Boolean { val b = h.substringBefore(":").split(".").map { it.toIntOrNull() ?: return h.endsWith(".local") || h.endsWith(".home") || h.endsWith(".lan") || '.' !in h }; return b.size == 4 && (b[0] == 10 || b[0] == 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] in 16..31 || b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] in 64..127) }
 
     private fun openIgd(host: String): Igd? {
@@ -149,7 +151,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         val user = a.s("user")?.takeIf { it.isNotBlank() } ?: family.defaultUser; val pass = a.s("password") ?: ""
         release()
         val h = Http(base, p::open); val r = family.create(h)
-        try { r.login(user, pass) } catch (e: RouterException) { if (e.code == RouterException.Code.WRONG_PASSWORD) set("badPassword" to true); throw e }
+        try { r.login(user, pass); lastTry = null } catch (e: RouterException) { lastTry = listOf("Kind chosen: ${family.label}", "Said: ${e.message}", "User name given: ${if (user.isBlank()) "no" else "yes"}") + h.log; if (e.code == RouterException.Code.WRONG_PASSWORD) set("badPassword" to true); throw e }
         adapter = r; http = h; password = pass; lastUse = p.now()
         val remember = a.b("remember") == true
         p.setSecret("router", if (remember) pass else null)
@@ -461,6 +463,8 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         l("Page", f?.base?.substringBefore(":")); f?.clues?.forEach { b.append("  ").append(hide(it)).append('\n') }
         val i = w.gateway?.let { openIgd(it) }; l("UPnP", if (i == null) "no answer" else listOfNotNull(i.maker, i.model).joinToString(" ")); if (i != null) i.status().let { l("  counts data", it.rx != null); l("  says connected", it.connected) }
         f?.log?.forEach { b.append("  ").append(it).append('\n') }
+        if (f != null && f.reachable && f.family == null) Families.study(f.base, p::open).let { if (it.isNotEmpty()) { b.append("Services its files name\n"); it.forEach { s -> b.append("  ").append(s).append('\n') } } }
+        lastTry?.let { b.append("\nLast sign-in failed\n"); it.forEach { s -> b.append("  ").append(s).append('\n') } }
         try {
             withRouter { r ->
                 val n = try { r.info() } catch (e: RouterException) { null }; b.append("\nSigned in\n"); l("Model", n?.model); l("Hardware", n?.hardware); l("Firmware", n?.firmware); l("Offers", r.caps.joinToString(", ") { it.name })

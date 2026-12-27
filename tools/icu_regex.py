@@ -1,5 +1,5 @@
 import re,glob,icu
-pat=re.compile(r'Regex\(\s*("""(.*?)"""|"((?:\\.|[^"\\])*)")',re.S); n=bad=0
+pat=re.compile(r'(?:Regex|\ball)\(\s*("""(.*?)"""|"((?:\\.|[^"\\])*)")',re.S); n=bad=0
 for f in glob.glob('./*/src/main/kotlin/**/*.kt',recursive=True):
     s=open(f).read()
     for m in pat.finditer(s):

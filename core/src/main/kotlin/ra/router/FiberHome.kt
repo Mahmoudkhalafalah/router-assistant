@@ -21,12 +21,19 @@ object FiberHomeFamily : Family {
         Cap.WIFI_SECURITY, Cap.WIFI_HIDE, Cap.CHANNEL, Cap.WIDTH, Cap.WPS_READ, Cap.REBOOT)
 
     override fun detect(http: Http): Match? {
-        fun ask(m: String): Obj? = try { FiberHome.parse(http.get("${FiberHome.AJAX}?ajaxmethod=$m&_=0.5").text) } catch (e: Exception) { null }
+        // As the page itself asks. A router that checks where a request comes from refuses it without this.
+        val from = mapOf("Referer" to "${http.base}/")
+        fun ask(m: String): Obj? = try { FiberHome.parse(http.get("${FiberHome.AJAX}?ajaxmethod=$m&_=0.5", from).text) } catch (e: Exception) { null }
         val model = ask("get_device_name")?.s("ModelName").orNull()?.takeIf { Regex("[A-Za-z0-9 _.-]{2,30}").matches(it) }
-        if (model == null && ask("get_login_user")?.let { it.s("sessionid").orNull() != null && "session_valid" in it } != true) return null
         // The same answer holds the serial number, which the app leaves alone.
-        val profile = ask("get_operator")?.s("operator_name")?.takeIf { Regex("[A-Z0-9_]{2,30}").matches(it) }
-        return Match(if (model != null) 97 else 85, "Its sign-in page answers like FiberHome pages" + (profile?.let { ", provider profile $it" } ?: ""), model)
+        val about = ask("get_operator"); val profile = about?.s("operator_name")?.takeIf { Regex("[A-Z0-9_]{2,30}").matches(it) }
+        val sure = when {
+            model != null -> 97
+            ask("get_login_user")?.let { it.s("sessionid").orNull() != null && "session_valid" in it } == true || ask("get_acs_random")?.s("acsRandom").orNull() != null -> 85
+            profile != null && "operators_code" in about -> 80
+            else -> return null
+        }
+        return Match(sure, "Its sign-in page answers like FiberHome pages" + (profile?.let { ", provider profile $it" } ?: ""), model)
     }
     override fun create(http: Http): RouterAdapter = FiberHome(http)
 }

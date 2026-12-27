@@ -5,9 +5,11 @@ import ra.net.Crypto
 
 /**
  * A FiberHome HG6145F3 as its own pages know it. [account] is what the sign-in belongs to: 1 for the ordinary one, 2 for the
- * administrator's. The filter pages are only in the administrator's menu, so asking for them with the ordinary account counts as [trespass].
+ * administrator's. [strict] is the web server that a first check on a real HG6145F3 showed on 27 December 2026: only HTTPS, a home page of
+ * 2518 bytes that names /plugins/polyfill.min.js, and short refusals for all it doesn't know. Whether it also wants to see where a request
+ * comes from is not known, so here it does. The filter pages are only in the administrator's menu, so asking for them with the ordinary account counts as [trespass].
  */
-class FiberHomeSim(var account: Int = 1, val profile: String = "EG_TELECOM", val model: String = "HG6145F3", val oldKey: Boolean = false) : Sim() {
+class FiberHomeSim(var account: Int = 1, val profile: String = "EG_TELECOM", val model: String = "HG6145F3", val oldKey: Boolean = false, val strict: Boolean = false) : Sim() {
     var user = "owner"; var password = "test-pass-1"; var signIns = 0; var failures = 0; var ignoreWrites = false; var busy = false; var steering = false; var mesh = false; var trespass = 0; var restarts = 0; var pon = 5_000_000_000L
     val writes = ArrayList<Map<String, String>>(); val lacks = HashSet<String>()
     private var random = "x".repeat(6) + "6HTTa1234567bLVL" + "y".repeat(7); private var signedIn = false; private var number = "0"
@@ -38,13 +40,23 @@ class FiberHomeSim(var account: Int = 1, val profile: String = "EG_TELECOM", val
         "WPAEncryptionModes" to w.cipher, "PreSharedKey" to if (w.pass.isEmpty()) "" else seal(w.pass), "X_FH_WPARekeyInterval" to w.rekey, "bandsteering_enable" to if (w.steer) "1" else "0", "RadioEnabled" to r["RadioEnabled"], "channelIsInUse" to if (r["Channel"] == "0") "6" else r["Channel"], "index" to "$i")
 
     override fun handle(r: SimRequest): SimReply {
+        if (strict) {
+            val from = r.header("Referer")
+            if (r.path == "/" && r.query.isEmpty() && r.method == "GET") return SimReply(HOME)
+            if (r.path == "/" || r.path.startsWith("/cgi-bin/") && from?.startsWith("https://${r.header("Host")?.substringBefore(":")}/") != true || r.method == "POST" && !r.path.startsWith("/cgi-bin/")) return refuse(403, "Forbidden")
+            if (r.path != "/cgi-bin/ajax" && r.path != "/cgi-bin/is_logined.cgi") return refuse(400, "Bad Request")
+        }
         if (r.path == "/") return SimReply("<!DOCTYPE html><html><head><script language =\"javascript \">document.write('<script src=\"./js/xhr.js\"><'+'/'+'script>');</script></head><body onLoad='frmLoad();'></body></html>")
         if (r.path == "/cgi-bin/is_logined.cgi" && r.method == "POST") return SimReply(if (signedIn) "{\"result\":\"1\",\"user\":\"$account\"}" else "{\"result\":\"0\",\"user\":\"0\"}", type = "application/json")
         if (r.path != "/cgi-bin/ajax") return SimReply("", 404)
         return if (r.method == "GET") answer(r.query["ajaxmethod"] ?: "") else act(r.form["ajaxmethod"] ?: "", r.form)
     }
 
+    private fun refuse(code: Int, why: String) = SimReply("<html>\r\n<head><title>$code $why</title></head>\r\n<body>\r\n<center><h1>$code $why</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n", code)
+    private val HOME = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><script src=\"/plugins/polyfill.min.js\"></script></head><body><div id=app></div></body></html>".padEnd(2518)
+
     private fun answer(m: String): SimReply {
+        if (m == "get_device_name" && m in lacks) return json("session_valid" to 0)
         when (m) { // before sign-in
             "get_device_name" -> return json("ModelName" to model)
             "get_operator" -> return json("operator_name" to profile, "operators_code" to "INTL", "SerialNumber" to "FHTT00000000", "area_code" to "")

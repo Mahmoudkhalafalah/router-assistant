@@ -15,6 +15,15 @@ class FiberHomeTest {
         val m = FiberHomeFamily.detect(Http(s.base))!!; assertEquals("HG6145F3", m.model); assertTrue("EG_TELECOM" in m.evidence); assertFalse("FHTT" in m.evidence)
         assertTrue(s.seen.all { it.startsWith("GET") }); assertEquals(0, s.signIns)
         ZteNewSim().use { assertNull(FiberHomeFamily.detect(Http(it.base))) }
+        // Without the usual answer about the model, another one of its own is enough.
+        s.lacks += "get_device_name"; assertEquals(85, FiberHomeFamily.detect(Http(s.base))!!.confidence)
+    }
+    /** The web server that the first check on a real HG6145F3 showed: HTTPS only, and short refusals for all that it doesn't know. */
+    @Test fun behindTheStrictServer(): Unit = FiberHomeSim(strict = true).use { s ->
+        val f = Families.find("localhost", s::viaHttps); assertEquals("https://localhost", f.base); assertEquals("fiberhome", f.family?.id); assertEquals("HG6145F3", f.match!!.model); assertTrue(f.others.isEmpty())
+        assertTrue("file: /plugins/polyfill.min.js" in f.clues && "part: app" in f.clues && "sends to: https" in f.clues, f.clues.toString())
+        assertTrue(f.log.any { it.startsWith("GET / 200 2518B page") } && f.log.any { "ajaxmethod=get_operator 200" in it && "operator_name" in it }, f.log.toString()); assertTrue(f.log.none { "FHTT" in it || "EG_TELECOM" in it })
+        val a = FiberHome(Http(f.base, s::viaHttps), 5); a.login(s.user, s.password); assertEquals(FiberHomeFamily.possible - blocking, a.caps); assertEquals(1, s.signIns); a.logout()
     }
     @Test fun signIn() {
         FiberHomeSim().use { s -> val a = open(s); assertEquals(FiberHomeFamily.possible - blocking, a.caps); assertEquals(1, s.signIns); assertTrue(s.writes.isEmpty()); assertEquals(0, s.trespass); a.logout(); assertFalse(s.open); fails(RouterException.Code.SESSION) { a.info() }; assertEquals(1, s.signIns) }
