@@ -29,7 +29,7 @@ To add one: implement `Family` and `RouterAdapter`, list it in `Families.kt`, an
 - `./gradlew :core:test`: the engine and all adapters against simulated routers.
 - `./gradlew :core:dev`: the screens on a desktop at http://127.0.0.1:8123, with a demo and a simulated router. `-Pdev="8123 app/src/main/assets/web openwrt"` picks another router.
 - `tools/build-apk.sh`: the signed APK. Its first lines say what it needs. A new version installs over an old one only when the same key signs both. Without a key it makes an unsigned file for the tests.
-- `./gradlew -p tools/android-test test`: the Android part on simulated Android 8 and 14. Run `tools/build-apk.sh` first.
+- `./gradlew -p tools/android-test test`: the Android part on simulated Android 8 and 14. Run `tools/build-apk.sh` and `tools/get-phones.sh` first.
 
 ## Releases
 GitHub Actions tests every push. On `main` it also builds and signs the app, and publishes it under Releases when that version has none yet. For a new version, raise `versionCode` and `versionName` in `app/src/main/AndroidManifest.xml` and `VERSION` in `core/src/main/kotlin/ra/Engine.kt`, write what changed in `RELEASE_NOTES.md`, and push.

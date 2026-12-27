@@ -35,6 +35,13 @@ jobs:
         run: ./gradlew :core:test
       - name: Build the app without a signature
         run: tools/build-apk.sh
+      - name: Keep the simulated phones between runs
+        uses: actions/cache@v4
+        with:
+          path: tools/android-test/sdk
+          key: phones-${{ hashFiles('tools/get-phones.sh') }}
+      - name: Get the simulated phones
+        run: tools/get-phones.sh
       - name: Test the Android part on simulated Android 8 and 14
         run: ./gradlew -p tools/android-test test
 
