@@ -14,18 +14,24 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-const val VERSION = "1.1.1"
+/** The watch and its messages are for the phone as a whole, whatever home it is in. */
+private val SHARED = setOf("monitor", "minutes", "alertNew", "alertOutage", "alertQuota", "lastWatch", "watchNote", "checkedOn")
+const val VERSION = "1.2.0"
 
 /** Everything the screens and the background watch can ask for. The answers are plain maps, ready for JSON. */
-class Engine(val p: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com") {
+class Engine(private val phone: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com") {
     class Problem(message: String, val code: String) : Exception(message)
 
+    private val homes = Homes(phone); val p: Platform = homes
     val tracker = Tracker(p, zone); private val local = Local(p)
     private val lock = ReentrantLock()
     private var adapter: RouterAdapter? = null
     private var http: Http? = null
     /** Kept only while the app runs, unless the person chose to save it. */
-    private var password: String? = null
+    private val passwords = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private var password: String?
+        get() = passwords[homes.now]
+        set(v) { if (v == null) passwords.remove(homes.now) else passwords[homes.now] = v }
     private var lastUse = 0L
     private var igd: Igd? = null; private var igdAt = 0L
     private var scan: Scan? = null
@@ -36,10 +42,39 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
 
     // Settings
 
-    private fun settings(): Obj = p.read("settings")?.let { try { Json.obj(it) } catch (e: JsonException) { null } } ?: emptyMap()
-    @Synchronized private fun set(vararg v: Pair<String, Any?>) = p.write("settings", Json.str(LinkedHashMap(settings()).apply { putAll(v) }))
+    private fun settings(): Obj = homes.settings(homes.now).let { own -> if (homes.now.isEmpty()) own else own + homes.settings("").filterKeys { it in SHARED } }
+    @Synchronized private fun set(vararg v: Pair<String, Any?>) {
+        val (all, own) = v.toMap().let { m -> if (homes.now.isEmpty()) emptyMap<String, Any?>() to m else m.filterKeys { it in SHARED } to m.filterKeys { it !in SHARED } }
+        if (all.isNotEmpty()) homes.shared(all)
+        if (own.isNotEmpty()) p.write("settings", Json.str(LinkedHashMap(homes.settings(homes.now)).apply { putAll(own) }))
+    }
 
-    fun call(method: String, a: Obj): Any? = when (method) {
+    // Homes: which router belongs to the Wi-Fi that the phone is on
+
+    /** 2 for a sure match, 1 when only the router's address fits, 0 for none. */
+    private fun fits(s: Obj, w: WifiNow): Int = when {
+        s.s("homeGateway") == null || s.s("homeGateway") != w.gateway -> 0
+        w.ssid == null || s.s("homeSsid") == null -> 1
+        w.ssid == s.s("homeSsid") || (s["netNames"] as? List<*>)?.any { it.toString() == w.ssid } == true -> 2
+        else -> 0
+    }
+    /** Goes to the home of this Wi-Fi, if the app knows it. Many homes share one router address, so without a name only a single fit counts. */
+    private fun settle() {
+        if (demo) return
+        val w = phone.wifi(); if (!w.connected || fits(settings(), w) == 2) return
+        val all = homes.all(); if (all.size < 2) return
+        val fit = all.map { it to fits(homes.settings(it), w) }.filter { it.second > 0 && homes.settings(it.first).s("family") != null }
+        val to = fit.firstOrNull { it.second == 2 } ?: fit.singleOrNull() ?: return
+        if (to.first != homes.now) go(to.first)
+    }
+    /** The other router can't be reached from here, so its session is dropped without a word to it. */
+    private fun go(home: String) = lock.withLock { adapter = null; http = null; igd = null; igdAt = 0; lastTry = null; lastFound = null; homes.move(home) }
+
+    fun call(method: String, a: Obj): Any? {
+        if (!method.startsWith("store.") && method != "job.get") settle()
+        return answer(method, a)
+    }
+    private fun answer(method: String, a: Obj): Any? = when (method) {
         "state" -> state()
         "wifi.now" -> wifi(p.wifi())
         "wifi.ping" -> { val w = needWifi(); mapOf("ms" to w.gateway?.let { g -> p.ping(g, 5).filterNotNull().sorted().let { if (it.isEmpty()) null else it[it.size / 2] } }) }
@@ -47,7 +82,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         "router.find" -> findRouter(a.s("host"))
         "router.login" -> login(a)
         "router.logout" -> lock.withLock { release(); password = null; p.setSecret("router", null); set("remember" to false); mapOf("ok" to true) }
-        "router.forget" -> { lock.withLock { release(); password = null; p.setSecret("router", null) }; set("family" to null, "base" to null, "user" to null, "model" to null, "remember" to false, "monitor" to false, "badPassword" to false); mapOf("ok" to true) }
+        "router.forget" -> { lock.withLock { release(); password = null; p.setSecret("router", null) }; set("family" to null, "base" to null, "user" to null, "model" to null, "remember" to false, "badPassword" to false); if (homes.all().none { homes.settings(it).s("family") != null }) set("monitor" to false); mapOf("ok" to true) }
         "router.status" -> status()
         "router.reboot" -> { withRouter { it.reboot(); release() }; log("Router restarted", null, null, null); mapOf("ok" to true) }
         "router.families" -> Families.all.map { f -> mapOf("id" to f.id, "label" to f.label, "models" to f.reported, "tested" to f.testedOn, "can" to f.possible.map { it.name }, "user" to f.defaultUser, "asksUser" to f.asksUser) }
@@ -76,16 +111,16 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         "job.get" -> jobs[a.s("name")]?.view() ?: mapOf("running" to false)
         "outages.list" -> tracker.list("outages").reversed()
         "watch.get" -> settings().let { mapOf("on" to (it.b("monitor") == true), "minutes" to (it.l("minutes") ?: 5), "last" to it.l("lastWatch"), "note" to it.s("watchNote"), "alertNew" to (it.b("alertNew") != false), "alertOutage" to (it.b("alertOutage") != false), "alertQuota" to (it.b("alertQuota") != false), "canSave" to (p.secret("router") != null)) }
-        "watch.set" -> { set(*listOf("monitor" to "on", "minutes" to "minutes", "alertNew" to "alertNew", "alertOutage" to "alertOutage", "alertQuota" to "alertQuota").filter { it.second in a }.map { it.first to a[it.second] }.toTypedArray()); if (a.b("on") == true) p.wifi().let { set("homeSsid" to it.ssid, "homeGateway" to it.gateway) }; mapOf("ok" to true) }
+        "watch.set" -> { set(*listOf("monitor" to "on", "minutes" to "minutes", "alertNew" to "alertNew", "alertOutage" to "alertOutage", "alertQuota" to "alertQuota").filter { it.second in a }.map { it.first to a[it.second] }.toTypedArray()); if (a.b("on") == true && (settings().s("family") == null || settings().s("homeGateway") == null)) p.wifi().let { set("homeSsid" to it.ssid, "homeGateway" to it.gateway) }; mapOf("ok" to true) }
         "report.make" -> report()
         "wake" -> { val w = needWifi(); if (!demo) local.wake(macArg(a), w.ip!!.substringBeforeLast('.') + ".255"); mapOf("ok" to true) }
-        "demo.stand" -> { (p as? DemoPlatform)?.spot = a.d("m") ?: 3.0; mapOf("ok" to true) }
+        "demo.stand" -> { (phone as? DemoPlatform)?.spot = a.d("m") ?: 3.0; mapOf("ok" to true) }
         "home.confirm" -> { val w = needWifi(); set("homeSsid" to w.ssid, "homeGateway" to w.gateway); mapOf("ok" to true) }
         "store.get" -> p.read("ui/" + key(a))?.let { Json.parse(it) }
         "store.put" -> { p.write("ui/" + key(a), Json.str(a["value"])); mapOf("ok" to true) }
         "store.delete" -> { p.write("ui/" + key(a), null); mapOf("ok" to true) }
         "store.keys" -> p.keys("ui/" + (a.s("prefix") ?: "")).map { it.removePrefix("ui/") }
-        "backup.make" -> mapOf("app" to "Router Assistant", "version" to VERSION, "at" to p.now(), "data" to p.keys("").filter { it != "settings" }.associateWith { p.read(it) } + ("settings" to Json.str(settings() - setOf("remember", "monitor"))))
+        "backup.make" -> mapOf("app" to "Router Assistant", "version" to VERSION, "at" to p.now(), "data" to phone.keys("").filter { it != Homes.NOW }.associateWith { k -> if (k.endsWith("settings")) phone.read(k)?.let { try { Json.str(Json.obj(it) - setOf("remember", "monitor")) } catch (e: JsonException) { null } } else phone.read(k) })
         "backup.restore" -> restore(a)
         else -> throw Problem("Unknown request $method", "OTHER")
     }
@@ -152,11 +187,13 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         release()
         val h = Http(base, p::open); val r = family.create(h)
         try { r.login(user, pass); lastTry = null } catch (e: RouterException) { lastTry = listOf("Kind chosen: ${family.label}", "Said: ${e.message}", "User name given: ${if (user.isBlank()) "no" else "yes"}") + h.log; if (e.code == RouterException.Code.WRONG_PASSWORD) set("badPassword" to true); throw e }
+        val w = p.wifi()
+        // A router on another Wi-Fi than this home's is another home, unless it is the same one under its other name.
+        if (!demo && settings().s("family") != null && atHome(w) == false && !(settings().s("family") == family.id && settings().s("homeSsid")?.let { old -> try { Cap.WIFI in r.caps && r.networks().any { it.ssid == old } } catch (e: RouterException) { false } } == true)) go(homes.fresh())
         adapter = r; http = h; password = pass; lastUse = p.now()
         val remember = a.b("remember") == true
         p.setSecret("router", if (remember) pass else null)
         val info = try { r.info() } catch (e: RouterException) { RouterInfo(null, null, null) }
-        val w = p.wifi()
         set("family" to family.id, "base" to base, "user" to user, "remember" to remember, "model" to listOfNotNull(info.brand, info.model).joinToString(" ").ifEmpty { family.label }, "badPassword" to false, "homeSsid" to w.ssid, "homeGateway" to w.gateway, "caps" to r.caps.map { it.name })
         status()
     }
@@ -164,6 +201,8 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
     private fun release() { val r = adapter; adapter = null; http = null; if (r != null) try { r.logout() } catch (e: Exception) { } }
 
     private fun <T> withRouter(f: (RouterAdapter) -> T): T = lock.withLock {
+        // The phone can change Wi-Fi while a session is open. What stands at the same address there is another router.
+        if (adapter != null && !demo && atHome(p.wifi()) == false) { adapter = null; http = null }
         val r = adapter ?: run {
             val s = settings(); val fam = family(s.s("family")); val base = s.s("base")
             if (fam == null || base == null) throw Problem("Sign in to your router first", "NO_ROUTER")
@@ -186,7 +225,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
 
     private fun state(): Obj {
         val s = settings(); val w = p.wifi(); val today = tracker.day(p.now()); val out = tracker.list("outages")
-        return mapOf("version" to VERSION, "demo" to demo, "wifi" to wifi(w), "home" to atHome(w), "router" to mapOf("set" to (s.s("family") != null), "family" to s.s("family"), "label" to family(s.s("family"))?.label, "model" to s.s("model"), "base" to s.s("base"), "user" to s.s("user"), "ready" to (adapter != null || password != null || p.secret("router") != null && s.b("badPassword") != true), "remember" to (s.b("remember") == true), "caps" to caps().map { it.name }),
+        return mapOf("version" to VERSION, "demo" to demo, "wifi" to wifi(w), "home" to atHome(w), "homes" to homes.all().mapNotNull { h -> homes.settings(h).let { o -> if (o.s("family") == null) null else mapOf("model" to (o.s("model") ?: family(o.s("family"))?.label), "wifi" to o.s("homeSsid"), "now" to (h == homes.now)) } }, "router" to mapOf("set" to (s.s("family") != null), "family" to s.s("family"), "label" to family(s.s("family"))?.label, "model" to s.s("model"), "base" to s.s("base"), "user" to s.s("user"), "ready" to (adapter != null || password != null || p.secret("router") != null && s.b("badPassword") != true), "remember" to (s.b("remember") == true), "caps" to caps().map { it.name }),
             "today" to tracker.used("wan", today)[2].let { wan -> if (wan > 0) wan else tracker.summary(today, today).objs("devices").sumOf { it.l("total") ?: 0 } }, "quota" to quota(), "watch" to (s.b("monitor") == true), "lastWatch" to s.l("lastWatch"), "outage" to out.lastOrNull()?.takeIf { it["end"] == null }, "outages7" to outages7(), "newDevices" to tracker.known().count { it.value.b("new") == true && it.value.b("trusted") != true })
     }
     private fun outages7() = tracker.list("outages").count { (it.l("start") ?: 0) > p.now() - 7 * 86400_000L && ((it.l("end") ?: p.now()) - (it.l("start") ?: 0)) >= 60_000 }
@@ -382,6 +421,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
     // The watch, run every few minutes while the phone is at home
 
     fun watch(): Obj {
+        settle()
         val now = p.now(); val w = p.wifi(); val s = settings()
         // Many homes and cafes share the same router address, so without the name nobody knows where the phone is.
         if (w.connected && w.ssid == null && !demo) { set("watchNote" to "noname"); return mapOf("home" to null) }
@@ -456,7 +496,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
     private fun report(): Obj {
         if (demo) return mapOf("text" to "This is the demo, so there is no router to check.\n\nJoin your home Wi-Fi and leave the demo to make a real report.", "family" to null)
         val w = p.wifi(); val b = StringBuilder(); fun l(k: String, v: Any?) { b.append(k).append(": ").append(v ?: "not known").append('\n') }
-        val f = w.gateway?.let { g -> find?.invoke(g) ?: Families.find(settings().s("base")?.let { java.net.URL(it).host } ?: g, p::open) }
+        val f = w.gateway?.let { g -> find?.invoke(g) ?: Families.find(settings().s("base")?.takeIf { atHome(w) != false }?.let { java.net.URL(it).host } ?: g, p::open) }
         b.append("Router check, Router Assistant $VERSION\n\n")
         l("Kind", f?.family?.let { "${it.label} (${f.match!!.confidence}%: ${f.match.evidence})" } ?: if (f?.reachable == true) "not recognised" else "no answer: ${f?.error}")
         f?.others?.forEach { l("Also possible", it.first.label) }
@@ -491,7 +531,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
     private fun restore(a: Obj): Obj {
         val b = a.o("backup") ?: throw Problem("That file isn't a backup of this app", "OTHER"); if (b.s("app") != "Router Assistant") throw Problem("That file isn't a backup of this app", "OTHER")
         val data = b.o("data") ?: emptyMap(); var n = 0
-        for ((k, v) in data) if (v is String && Regex("[A-Za-z0-9_/-]{1,80}").matches(k)) { try { Json.parse(v) } catch (e: JsonException) { continue }; if (k == "settings") { val keep = settings(); p.write(k, Json.str(Json.obj(v) + keep.filterKeys { it in setOf("family", "base", "user", "remember", "monitor", "caps") })) } else p.write(k, v); n++ }
+        for ((k, v) in data) if (v is String && Regex("[A-Za-z0-9_/-]{1,80}").matches(k)) { try { Json.parse(v) } catch (e: JsonException) { continue }; if (k.endsWith("settings")) { val keep = homes.settings(k.substringBefore("/", "")); phone.write(k, Json.str(Json.obj(v) + keep.filterKeys { it in setOf("family", "base", "user", "remember", "monitor", "caps") })) } else phone.write(k, v); n++ }
         return mapOf("ok" to true, "count" to n)
     }
 

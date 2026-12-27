@@ -8,7 +8,7 @@ An Android app (8.0 and newer) for one's own home Wi-Fi: heat map, channel check
 - `tools`: `build-apk.sh`, the test of the Android part on a simulated phone (`android-test`), and the test of the screens (`screen-test`).
 
 ## Kinds of routers
-Each adapter says what it can do in `caps`, and the screens show only that. None has been tried on a real router yet. They follow public documentation and other open projects, named in each file.
+Each adapter says what it can do in `caps`, and the screens show only that. None has been tried on a real router yet. The app keeps one router for each home Wi-Fi and changes between them by itself. They follow public documentation and other open projects, named in each file.
 
 | Kind | Read | Block devices | Change Wi-Fi | Restart |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@ Each adapter says what it can do in `caps`, and the screens show only that. None
 | OpenWrt | yes | yes | yes | yes |
 | MikroTik | yes | yes | yes | yes |
 | Xiaomi | yes | yes | yes | yes |
+| Huawei fibre (EchoLife HG8145V5 and similar) | yes | yes, up to 8, if the account may open the page | yes | yes |
 | FiberHome (HG6145 series) | yes | only with the administrator's account | yes | yes |
 
 To add one: implement `Family` and `RouterAdapter`, list it in `Families.kt`, and write a simulated router with tests in `core/src/test`. The in-app "Router check" report gives the facts that are needed.

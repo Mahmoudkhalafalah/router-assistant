@@ -1,9 +1,12 @@
-For FiberHome routers with a strict web server, such as the HG6145F3 with its page on an encrypted address.
+New: Huawei fibre routers, such as the EchoLife HG8145V5, and more than one home.
 
-- The app now asks the router the same way the router's own page does, and accepts more kinds of answer as FiberHome.
-- When an address shows one page for everything, the app also looks at the router's encrypted address. If it still can't tell which router it reached, it says so.
-- The router check tells more: how the router's page is built, whether you are on the same Wi-Fi as last time, and how the last failed sign-in went. It still leaves out passwords, names, addresses and serial numbers.
+- Huawei fibre routers: see the connected devices with their signal, the state of the line and the data used by the whole home. Change the Wi-Fi name, password, protection and channel, block up to 8 devices, and restart the router.
+- These routers don't count the data of each device, so the app shows no figures for that.
+- Some providers keep the blocking page for themselves. The app says so when your account doesn't get it.
+- Two routers: the app now keeps one router for each Wi-Fi, each with its own devices, history and rules, and changes to the right one when the phone joins its Wi-Fi. It needs the location permission for that, because Android hides the Wi-Fi name without it.
+- When the phone changes Wi-Fi, the app drops the open router session at once, so nothing of one router goes to another.
+- Finding a router takes fewer questions.
 
-The change follows one check from a real router. The app has not signed in to a real FiberHome router yet, so this is tested on simulated ones only. After a change, check that the router did what you wanted.
+The Huawei part follows other open projects that people run on the same model. This app has only been tried on simulated routers, not on a real one yet. After a change, check that the router did what you wanted.
 
-It installs over versions 1.0.0 and 1.1.0 from this page and keeps your data. The very first file, from before the releases, has to be removed first.
+It installs over versions 1.0.0 to 1.1.1 from this page and keeps your data. The very first file, from before the releases, has to be removed first.

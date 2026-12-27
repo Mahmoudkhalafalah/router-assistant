@@ -4,25 +4,34 @@ import ra.net.Http
 import java.io.IOException
 
 object Families {
-    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily)
+    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily, HuaweiFiberFamily)
     fun byId(id: String?): Family? = all.firstOrNull { it.id == id }
 
-    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null, val onePage: Boolean = false)
+    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null, val onePage: Boolean = false, internal val to: String? = null)
 
     /** Looks at the router's open pages only: no sign-in and no change. */
     fun find(host: String, open: (java.net.URL) -> java.net.HttpURLConnection): Found {
         val plain = look("http://$host", host, open, false)
-        if (plain.reachable && !plain.onePage) return plain
-        // Nothing, or one page for every address, says nothing about the router. Its encrypted address may.
-        val safe = look("https://$host", host, open, false)
+        if (plain.reachable && !plain.onePage && (plain.to == null || plain.family != null)) return plain
+        // Nothing, or one page for every address, says nothing about the router. Its encrypted address may, and some pages name it.
+        val safe = listOfNotNull(plain.to, "https://$host").distinct().map { look(it, host, open, false) }.let { l -> l.firstOrNull { it.reachable && !it.onePage && it.family != null } ?: l.firstOrNull { it.reachable && !it.onePage } ?: l.firstOrNull { it.reachable } ?: l.last() }
         if (safe.reachable && !safe.onePage) return safe
-        return if (plain.reachable) look("http://$host", host, open, true) else if (safe.reachable) look("https://$host", host, open, true) else safe
+        return if (plain.reachable) look("http://$host", host, open, true) else if (safe.reachable) look(safe.base, host, open, true) else safe
+    }
+
+    /** Where a page sends every visitor, when that is another door of the same router. */
+    internal fun pointsTo(t: String, host: String, at: String): String? {
+        if ("txt_Username" in t) return null // a sign-in page can name the encrypted door too
+        val port = Regex("SSLPort\\s*=\\s*['\"]?(\\d{2,5})").find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..65535 }
+        val name = host.substringBefore(":")
+        val url = if (port != null) "https://$name" + if (port == 443) "" else ":$port" else Regex("(?:location(?:\\.href)?\\s*=|location\\.(?:replace|assign)\\s*\\(|url\\s*=)\\s*['\"]?(https?://[^\"'/\\s;>]+)", RegexOption.IGNORE_CASE).find(t)?.groupValues?.get(1)
+        return url?.takeIf { u -> try { java.net.URL(u).host.equals(name, true) } catch (e: java.net.MalformedURLException) { false } }?.takeIf { it != at }
     }
 
     /** [insist] asks every family even when the router gives one page for everything, since some answer only their own services. */
     private fun look(base: String, host: String, open: (java.net.URL) -> java.net.HttpURLConnection, insist: Boolean): Found {
         val http = Http(base, open, 4000); val clues = ArrayList<String>()
-        val home = try { http.get("/") } catch (e: IOException) { return Found("http://$host", false, null, null, emptyList(), clues, emptyList(), "no answer over " + base.substringBefore(":")) }
+        val home = try { http.get("/") } catch (e: IOException) { return Found(base, false, null, null, emptyList(), clues, emptyList(), "no answer over " + base.substringBefore(":")) }
         // Some routers send every visitor to HTTPS.
         val real = if (home.url.startsWith("https://") && base.startsWith("http://")) "https://$host" else base
         if (real != base) clues += "sends to: https"
@@ -32,8 +41,19 @@ object Families {
         Regex("<title>([^<]{1,80})", RegexOption.IGNORE_CASE).find(home.text)?.let { clues += "title: ${it.groupValues[1].trim()}" }
         clues += structure(home.text)
         Regex("<input[^>]+(?:id|name)=[\"']([A-Za-z0-9_.-]{1,40})", RegexOption.IGNORE_CASE).findAll(home.text).take(15).forEach { clues += "field: ${it.groupValues[1]}" }
-        val hits = if (one && !insist) emptyList() else all.mapNotNull { f -> try { f.detect(h)?.let { f to it } } catch (e: Exception) { null } }.sortedByDescending { it.second.confidence }
-        return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList(), onePage = one)
+        val to = pointsTo(home.text, host, real); if (to != null) clues += "names another door: ${to.substringBefore(":")} port ${java.net.URL(to).let { if (it.port > 0) it.port else it.defaultPort }}"
+        val hits = if (one && !insist) emptyList() else ask(h)
+        return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList(), onePage = one, to = to)
+    }
+
+    /** First those that show themselves on one or two pages. A sure answer ends it, because many odd questions can upset a router. */
+    private fun ask(h: Http): List<Pair<Family, Match>> {
+        val hits = ArrayList<Pair<Family, Match>>()
+        for (f in listOf(HuaweiFiberFamily, FiberHomeFamily) + (all - setOf(HuaweiFiberFamily, FiberHomeFamily))) {
+            try { f.detect(h)?.let { hits += f to it } } catch (e: Exception) { }
+            if (hits.lastOrNull()?.second?.confidence ?: 0 >= 95) break
+        }
+        return hits.sortedByDescending { it.second.confidence }
     }
 
     private val NAMES = Regex("ajaxmethod|XHR\\.get|get_operator|sessionid|acsRandom|webpack|vue|react|angular|jquery|_tag=|luci|getinfo|FHNCAPIS|FHAPIS|csrf|nginx|polyfill", RegexOption.IGNORE_CASE)
