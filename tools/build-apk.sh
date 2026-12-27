@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${R8_JAR:?Set R8_JAR to the path of r8.jar}"
-CERT=36a893f988d807c2ae0858a146635e8e79361b1846d26a244da2f966d9261585 # the public fingerprint of the key that signed 1.0.0
+CERT=${CERT:-3699cba634160affa3b01c32dc56c7edad51f6e146219973e95feb1995917d0b} # the public fingerprint of the release key
 name=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
 grep -q "const val VERSION = \"$name\"" core/src/main/kotlin/ra/Engine.kt || { echo "The version in Engine.kt is not $name, the one in the manifest"; exit 1; }
 GRADLE=${GRADLE:-./gradlew}; OUT=app/build/apk; rm -rf app/build/apk app/build/gen; mkdir -p $OUT app/build/gen
@@ -24,5 +24,5 @@ zipalign -f 4 $OUT/base.apk $OUT/aligned.apk
 : "${KEYSTORE_PASS:?Set KEYSTORE_PASS}"
 apksigner sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASS --out $OUT/router-assistant.apk $OUT/aligned.apk
 signer=$(apksigner verify --print-certs $OUT/router-assistant.apk)
-[[ $signer == *"SHA-256 digest: $CERT"* ]] || { echo "Signed with another key than 1.0.0, so it would not install over it"; exit 1; }
+[[ $signer == *"SHA-256 digest: $CERT"* ]] || { echo "This is not the release key, so the app would not install over a published version. Its fingerprint should be $CERT"; exit 1; }
 ls -l $OUT/router-assistant.apk

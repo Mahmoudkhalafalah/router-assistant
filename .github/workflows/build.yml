@@ -47,10 +47,14 @@ jobs:
       contents: write # to publish the release
     env:
       HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASS != '' }}
+      HAS_BASE64: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      HAS_PASS: ${{ secrets.KEYSTORE_PASS != '' }}
     steps:
       - name: Say so when the signing key is missing
         if: env.HAS_KEY != 'true'
-        run: echo "::warning::The secrets KEYSTORE_BASE64 and KEYSTORE_PASS are not set, so nothing was signed or published."
+        run: |
+          [ "$HAS_BASE64" = true ] || echo "::warning::The secret KEYSTORE_BASE64 is not set, so nothing was signed or published."
+          [ "$HAS_PASS" = true ] || echo "::warning::The secret KEYSTORE_PASS is not set, so nothing was signed or published."
       - uses: actions/checkout@v4
         if: env.HAS_KEY == 'true'
         with:
@@ -75,8 +79,9 @@ jobs:
           export KEYSTORE="$RUNNER_TEMP/key.jks"
           trap 'rm -f "$KEYSTORE"' EXIT
           # A copy from a phone can bring spaces or line breaks along.
-          KEYSTORE_PASS=$(printf %s "$KEYSTORE_PASS" | tr -d '[:space:]')
-          printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE"
+          KEYSTORE_PASS=$(printf %s "$KEYSTORE_PASS" | tr -d '\r\n')
+          printf '%s\n' "$KEYSTORE_BASE64" | grep -v '^-----' | tr -d '[:space:]' | base64 -d > "$KEYSTORE" || { echo "::error::KEYSTORE_BASE64 is not complete base64 text"; exit 1; }
+          keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASS > /dev/null 2>&1 || { echo "::error::KEYSTORE_PASS does not open the key in KEYSTORE_BASE64, or that text is not a key file"; exit 1; }
           tools/build-apk.sh
       - name: Publish it when this version has no release yet
         if: env.HAS_KEY == 'true'
