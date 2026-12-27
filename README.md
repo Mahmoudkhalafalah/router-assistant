@@ -1,6 +1,11 @@
 # Router Assistant
 
-An Android app (8.0 and newer) for one's own home Wi-Fi: heat map, channel check, devices, data use, blocking, limits, router settings, speed test and outages. English screens. Everything stays on the phone.
+An Android app (8.0 and newer) for one's own home Wi-Fi: heat map, channel check, devices, data use, blocking, limits, router settings, speed test and outages. English screens. What it learns stays on the phone.
+
+## Install
+Open the [newest release](https://github.com/Mahmoudkhalafalah/router-assistant/releases/latest) on the phone and download the file that ends in `.apk`. Android asks once to allow installs from the browser. From version 1.3.0 on, the app looks for new versions itself.
+
+What it can do depends on the router, see the table below. The heat map, the channel check and the speed test work with any router. To block devices or change the Wi-Fi, the app needs the sign-in of your own router. Allow location, because Android shows Wi-Fi names only then.
 
 ## Parts
 - `core`: Kotlin without Android. The engine (`Engine.kt`), the advice, the counting, and one adapter for each kind of router in `router/`.
@@ -38,8 +43,12 @@ GitHub Actions tests every push. On `main` it also builds and signs the app, and
 
 The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASS`, never in the files. GitHub doesn't show a secret again, so keep a copy of the key elsewhere.
 
+Each release also holds `update.json`, written by `tools/update-info.sh`. The app reads it from the newest release once a day, over Wi-Fi, unless the person turns that off. It hands a file to Android's installer only when the size and checksum match, it is this app, it is newer, and it has the same signing key. The address is `UPDATES` in `core/src/main/kotlin/ra/Updates.kt`.
+
+Pull requests only run the tests. They get no secret and can't publish.
+
 ## Rules the app keeps
 It works only on the network that the phone is on. It asks before every change on the router and keeps what is needed to undo it. It never guesses a password: a refused one is not tried again. The router password is kept only if the person chooses so, encrypted with a key in the phone's own key store.
 
 ## Other people's work
-qrcode-generator (MIT), Figtree (OFL 1.1), the maker names from oui-data (BSD 2-Clause), Kotlin standard library (Apache 2.0).
+The full texts are in `app/src/main/assets/licenses.txt`. qrcode-generator (MIT), Figtree (OFL 1.1), the maker names from oui-data (BSD 2-Clause), Kotlin standard library (Apache 2.0).

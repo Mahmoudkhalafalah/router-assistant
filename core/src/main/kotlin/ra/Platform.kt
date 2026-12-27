@@ -37,4 +37,11 @@ interface Platform {
     fun notify(id: String, title: String, text: String)
     fun vendors(): String?
     fun multicastLock(on: Boolean) {}
+    // For updates of the app itself
+    val android: Int get() = 26
+    fun installed(): AppFile? = null
+    /** Null when Android can't read the file as an app. */
+    fun inspect(f: java.io.File): AppFile? = null
+    /** The one place where a downloaded version waits. */
+    fun updateFile(): java.io.File? = null
 }

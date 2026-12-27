@@ -18,7 +18,7 @@ async function job(name, start, args, show) { await api(start, args); for (; ;) 
 const screens = {
   async home() {
     const s = state; if (!s) return page(`<div class="page">${problem({ message: 'The app couldn’t start properly.' })}</div>`);
-    page(`<section class="hero plan"><div class="in" id="live"></div></section><div class="page">
+    page(`<section class="hero plan"><div class="in" id="live"></div></section><div class="page"><div id="up" hidden></div>
       ${s.router.set ? '' : `<div class="card stack"><div class="row"><span class="badge on">${I('router')}</span><div class="grow"><h2>Connect your router</h2><p class="sub">See every device, its data use, and block the ones you don’t want.</p></div></div><div class="btns"><button class="btn main" data-act="connect">Find my router</button>${demo ? '' : '<button class="btn" data-act="demoOn">Look at a demo first</button>'}</div></div>`}
       <button class="btn main wide" data-act="check" style="min-height:56px;font-size:17px">${I('gauge')}Why is it slow?</button>
       <div class="duo"><button class="card" style="text-align:start" data-tab="devices"><span class="sub">Devices online</span><div class="fig num" id="hd">${s.router.set ? '…' : '–'}</div><span class="sub" id="hn">${s.newDevices ? s.newDevices + ' new' : 'by your router'}</span></button>
@@ -28,6 +28,7 @@ const screens = {
     const mine = turn; const live = async () => { if (mine !== turn) return; const w = await api('wifi.now').catch(() => null); if (w && mine === turn && $('#live')) hero(w); }; await live(); liveTimer = setInterval(live, 2000);
     if (s.router.ready) api('devices.list').then(d => { if (mine !== turn) return; const on = d.list.filter(x => x.online), n = d.list.filter(x => x.new).length; $('#hd').textContent = on.length; $('#hn').textContent = n ? `${n} new` : `${d.list.filter(x => x.blocked).length} blocked`; }).catch(e => { if (mine === turn && $('#hd')) { $('#hd').textContent = '–'; $('#hn').textContent = 'router didn’t answer'; } });
     else if (s.router.set) { $('#hd').textContent = '–'; $('#hn').textContent = 'sign in to see'; }
+    if (!demo) updateCard(mine);
     loadTips().then(t => { if (mine !== turn || !$('#tips')) return; const todo = t.tips.filter(x => x.level !== 'fine'); $('#tips').innerHTML = todo.slice(0, 3).map(tipRow).join('') || `<div class="item"><span class="badge good">${I('check')}</span><div class="grow"><b>Nothing to fix</b><div class="sub">The checks that could run found no problem.</div></div></div>`; }).catch(e => { if ($('#tips')) $('#tips').innerHTML = `<div class="item">${esc(e.message)}</div>`; });
   },
   map: mapScreen, devices: devicesScreen, net: netScreen, router: routerScreen,
@@ -308,7 +309,7 @@ async function routerScreen() {
   } catch (e) { if (mine === turn && $('#rs')) $('#rs').innerHTML = problem(e); }
 }
 const homesNote = () => (state.homes || []).length > 1 ? `<h2>Your routers</h2><div class="list">${state.homes.map(h => `<div class="item">${I('router')}<div class="grow"><b class="clip" style="display:block">${esc(h.model || 'Router')}</b><span class="sub">${h.wifi ? 'On ' + esc(h.wifi) : 'Wi-Fi name not known'}</span></div>${h.now ? '<span class="tag good">Now</span>' : ''}</div>`).join('')}</div><p class="sub">The app changes to the other one by itself when the phone joins its Wi-Fi. Each keeps its own devices, history and rules.</p>` : '';
-const moreList = set => `<h2>${set ? 'More' : 'Also here'}</h2><div class="list"><button class="item" data-act="page">${I('page')}<span class="grow">Open the router’s own page</span>${I('next')}</button><button class="item" data-act="report">${I('search')}<span class="grow">Router check, with a report to share</span>${I('next')}</button>${set && has('REBOOT') ? `<button class="item" data-act="reboot">${I('power')}<span class="grow">Restart the router</span>${I('next')}</button>` : ''}${set ? `<button class="item" data-act="connect">${I('router')}<span class="grow">Sign in again or change the router</span>${I('next')}</button>` : ''}<button class="item" data-act="settings">${I('gear')}<span class="grow">Watch, alerts and backup</span>${I('next')}</button></div>`;
+const moreList = set => `<h2>${set ? 'More' : 'Also here'}</h2><div class="list"><button class="item" data-act="page">${I('page')}<span class="grow">Open the router’s own page</span>${I('next')}</button><button class="item" data-act="report">${I('search')}<span class="grow">Router check, with a report to share</span>${I('next')}</button>${set && has('REBOOT') ? `<button class="item" data-act="reboot">${I('power')}<span class="grow">Restart the router</span>${I('next')}</button>` : ''}${set ? `<button class="item" data-act="connect">${I('router')}<span class="grow">Sign in again or change the router</span>${I('next')}</button>` : ''}<button class="item" data-act="settings">${I('gear')}<span class="grow">Settings, watch, updates and backup</span>${I('next')}</button></div>`;
 
 function networkSheet(id) {
   const n = window.__nets, x = n.networks.find(y => y.id === id), c = k => n.caps.includes(k);
@@ -345,15 +346,43 @@ const hookAddress = b => { if ($('#cag', b)) $('#cag', b).onclick = () => connec
 
 async function reportSheet() { const b = sheet('Router check', busy('Looking at your router')); try { const r = await api('report.make'); if (!b.isConnected) return; b.innerHTML = `<p>This is what the app could see and use. It leaves out passwords, device names, addresses and serial numbers. Read it before you share it.</p><textarea readonly aria-label="Report">${esc(r.text)}</textarea><div class="btns"><button class="btn main" id="rsh">${I('share')}Share</button><button class="btn" id="rcp">Save as a file</button></div>`; $('#rsh', b).onclick = () => phone('shareText', { text: r.text, title: 'Router check' }); $('#rcp', b).onclick = () => phone('save', { name: 'router-check.txt', mime: 'text/plain', text: r.text }).then(x => x.ok && toast('Saved')); } catch (e) { b.innerHTML = problem(e, 'report'); } }
 
+// New versions of the app
+
+/** What the app knows is there at once, and then what a look at the update page brings. */
+async function updateCard(mine) {
+  const show = u => { const e = $('#up'); if (mine !== turn || !e) return; e.hidden = !(u && u.show); if (u && u.show) e.innerHTML = `<div class="card stack"><div class="row"><span class="badge on">${I('spark')}</span><div class="grow"><h2>Version ${esc(u.offer.version)} is ready</h2><p class="sub">You have ${esc(state.version)}.</p></div></div><button class="btn main" data-act="update">See what’s new</button></div>`; };
+  try { show(await api('update.get')); show(await api('update.check')); } catch (e) { }
+}
+/** The notes come from the internet, so they are shown as plain words. Lines that start with a hyphen become a list. */
+const newsHtml = t => { let h = '', on = false; for (const l of String(t || '').split('\n').map(x => x.trim()).filter(Boolean)) { const li = l.startsWith('- '); if (li !== on) h += li ? '<ul>' : '</ul>'; on = li; h += li ? `<li>${esc(l.slice(2))}</li>` : `<p>${esc(l)}</p>`; } return h + (on ? '</ul>' : ''); };
+async function updateSheet(looked) {
+  const b = sheet('App updates', busy('Looking for a newer version'));
+  let u; try { u = await api(looked ? 'update.get' : 'update.check', { asked: true }); } catch (e) { b.innerHTML = `<p>You have version ${esc(state.version)}.</p>${note(esc(e.message), 'mid')}<button class="btn" data-act="updateLook">Look again</button>`; return; }
+  if (!b.isConnected) return; const o = u.offer;
+  if (!o) { b.innerHTML = `<p>You have version ${esc(state.version)}, and it’s the newest one.</p>`; return; }
+  b.innerHTML = `<div><h3>Version ${esc(o.version)}</h3><p class="sub">You have ${esc(state.version)}. The download is ${fmt.bytes(o.size)}.</p></div><div class="notes">${newsHtml(o.notes)}</div><div id="us"><p class="sub">Android asks you before it installs. The first time, it may also ask you to allow installs from this app. Your data stays.</p><div class="btns"><button class="btn main" id="ug">Download and install</button><button class="btn" id="uk">${o.skipped ? 'Don’t skip it' : 'Skip this version'}</button></div></div>`;
+  $('#uk', b).onclick = async () => { await api('update.set', { skip: !o.skipped }).catch(say); closeSheet(); go(tab); };
+  $('#ug', b).onclick = async () => {
+    const s = $('#us', b), was = s.innerHTML; s.innerHTML = busy('Downloading');
+    try {
+      const r = await job('update', 'update.start', {}, j => { if (!b.isConnected) return false; const e = $('.sub', s); if (e && j.text) e.textContent = j.text + (j.value ? ` ${Math.round(j.value * 100)}%` : ''); });
+      if (!r || !b.isConnected) return; const i = await phone('install'); if (i && i.ok === false) throw new AppError(i.why || 'Android couldn’t open the installer');
+      s.innerHTML = '<p>Android’s installer is open. If it closed, open it again.</p><button class="btn main" id="ui">Open the installer</button>'; $('#ui', s).onclick = async () => { const x = await phone('install'); if (x && x.ok === false) { s.innerHTML = note(esc(x.why), 'bad') + '<button class="btn" data-act="update">Try again</button>'; } };
+    } catch (e) { if (b.isConnected) s.innerHTML = note(esc(e.message), 'bad') + '<button class="btn" data-act="update">Try again</button>'; }
+  };
+}
+
 async function settingsSheet() {
-  const b = sheet('Watch, alerts and backup', busy('Loading')); const [w, p] = await Promise.all([api('watch.get'), phone('perms')]); if (!b.isConnected) return;
+  const b = sheet('Settings', busy('Loading')); const [w, p, u] = await Promise.all([api('watch.get'), phone('perms'), api('update.get')]); if (!b.isConnected) return;
   const why = { away: 'The last look was away from home, so it did nothing.', noname: 'Android hid the network’s name from the app. Open the app once at home, and allow location.' }[w.note] || (w.note && w.note !== 'ok' ? w.note : '');
   b.innerHTML = `<div class="card stack"><div class="between"><div><h3>Background watch</h3><p class="sub">Looks at your router and internet every few minutes, only at home.</p></div>${toggle(w.on, 'id="w1"', 'Background watch')}</div>${w.on ? `<label class="f">How often<select id="w2">${[2, 5, 10, 15, 30].map(m => `<option value="${m}" ${m === w.minutes ? 'selected' : ''}>Every ${m} minutes</option>`).join('')}</select></label><p class="sub">Last look: ${fmt.when(w.last)}. ${esc(why)}</p>${p.battery ? '' : note('Android may stop the watch to save battery. <button class="link" data-act="battery" style="padding:0">Allow it to keep running</button>', 'mid')}` : ''}${w.canSave || demo ? '' : note('The router password isn’t saved, so the watch can only check the internet. Sign in again and choose to save it for devices, limits and data use.', 'mid')}</div>
     <div class="card stack"><h3>Tell me about</h3>${[['alertNew', 'A new device on my Wi-Fi'], ['alertOutage', 'Internet drops'], ['alertQuota', 'My quota running low']].map(([k, n]) => `<div class="between"><span>${n}</span>${toggle(w[k], `data-al="${k}"`, n)}</div>`).join('')}${p.notify ? '' : '<button class="btn" data-act="allowNotify">Allow notifications</button>'}</div>
+    ${demo ? '' : `<div class="card stack"><div class="between"><div><h3>Updates of this app</h3><p class="sub">Looks once a day over Wi-Fi. You decide about each install.</p></div>${toggle(u.on, 'id="u1"', 'Look for updates')}</div><button class="btn" data-act="${u.offer ? 'update' : 'updateLook'}">${u.offer ? `Version ${esc(u.offer.version)} is ready` : 'Look for an update now'}</button></div>`}
     <div class="card stack"><h3>Backup</h3><p class="sub">Names, history, limits, and maps in one file. It holds no router password. It does list your devices, so keep it private.</p><div class="btns"><button class="btn" id="b1">Save a backup</button><button class="btn" id="b2">Restore</button></div></div>
     <div class="list"><button class="item" data-act="${demo ? 'demoOff' : 'demoOn'}">${I('spark')}<span class="grow">${demo ? 'Leave the demo' : 'Try the demo home'}</span></button>${state.router.set && !demo ? `<button class="item" data-act="forget">${I('trash')}<span class="grow">Forget this router and its password</span></button>` : ''}</div>
-    <p class="sub">Router Assistant ${esc(state.version)}. Everything stays on this phone. The app talks to your router, to 1.1.1.1 and 8.8.8.8 to see whether the internet answers, and to Cloudflare only when you start a speed test.</p>`;
+    <p class="sub">Router Assistant ${esc(state.version)}. Everything stays on this phone. The app talks to your router, to 1.1.1.1 and 8.8.8.8 to see whether the internet answers, to GitHub to look for a newer version, unless you turn that off, and to Cloudflare only when you start a speed test. Each of them sees your internet address, and nothing else about you or your home.</p>`;
   $('#w1', b).onchange = async e => { if (e.target.checked) { if (!p.notify) await phone('ask', { what: 'notify' }); if (!p.location) await phone('ask', { what: 'location' }); } await api('watch.set', { on: e.target.checked }).catch(say); await phone('watch', { on: e.target.checked }); state.watch = e.target.checked; settingsSheet(); }; if ($('#w2', b)) $('#w2', b).onchange = async e => { await api('watch.set', { minutes: +e.target.value }); await phone('watch', { on: true }); };
+  if ($('#u1', b)) $('#u1', b).onchange = e => api('update.set', { on: e.target.checked }).catch(say);
   $$('[data-al]', b).forEach(i => i.onchange = () => api('watch.set', { [i.dataset.al]: i.checked }).catch(say));
   $('#b1', b).onclick = e => working(e.target, async () => { const d = await api('backup.make'); const r = await phone('save', { name: `router-assistant-${new Date().toISOString().slice(0, 10)}.json`, mime: 'application/json', text: JSON.stringify(d) }); if (r.ok) toast('Backup saved'); });
   $('#b2', b).onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.onchange = async () => { try { let d; try { d = JSON.parse(await i.files[0].text()); } catch (e) { throw new AppError('That file isn’t a backup of this app'); } if (!await ask('Restore this backup?', 'It replaces the names, history, limits and maps in the app now.', 'Restore', true)) return; await api('backup.restore', { backup: d }); planCache = null; dev = null; toast('Restored'); go('home'); } catch (e) { say(e); } }; i.click(); };
@@ -362,6 +391,7 @@ async function settingsSheet() {
 // What the buttons do
 
 const acts = {
+  update: () => updateSheet(true), updateLook: () => updateSheet(false),
   close: closeSheet, reload: () => go(tab), connect: () => connectSheet(), connectSettings: settingsSheet, settings: settingsSheet, check: checkSheet, tips: tipsSheet, tip: e => tipSheet(e.dataset.id), air: airSheet, page: async () => { try { await phone('page', { url: state.router.base }); } catch (e) { say(e); } },
   goto: e => { const g = e.dataset.go; closeSheet(); if (g === 'page') acts.page(); else if (g === 'outages' || g === 'speed') go('net', g); else if (g === 'tips') tipsSheet(); else go(g); },
   demoOn: () => { demo = true; planCache = null; planId = null; dev = null; look.round = look.compare = null; go('home'); }, demoOff: () => { demo = false; planCache = null; planId = null; dev = null; look.round = look.compare = null; go('home'); },

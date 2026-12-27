@@ -16,14 +16,16 @@ import kotlin.concurrent.withLock
 
 /** The watch and its messages are for the phone as a whole, whatever home it is in. */
 private val SHARED = setOf("monitor", "minutes", "alertNew", "alertOutage", "alertQuota", "lastWatch", "watchNote", "checkedOn")
-const val VERSION = "1.2.0"
+const val VERSION = "1.3.0"
 
 /** Everything the screens and the background watch can ask for. The answers are plain maps, ready for JSON. */
-class Engine(private val phone: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com") {
+class Engine(private val phone: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com", updateBase: String = UPDATES) {
     class Problem(message: String, val code: String) : Exception(message)
 
     private val homes = Homes(phone); val p: Platform = homes
     val tracker = Tracker(p, zone); private val local = Local(p)
+    /** For the phone as a whole, whatever home it is in. */
+    private val updates = Updates(phone, updateBase)
     private val lock = ReentrantLock()
     private var adapter: RouterAdapter? = null
     private var http: Http? = null
@@ -113,6 +115,10 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         "watch.get" -> settings().let { mapOf("on" to (it.b("monitor") == true), "minutes" to (it.l("minutes") ?: 5), "last" to it.l("lastWatch"), "note" to it.s("watchNote"), "alertNew" to (it.b("alertNew") != false), "alertOutage" to (it.b("alertOutage") != false), "alertQuota" to (it.b("alertQuota") != false), "canSave" to (p.secret("router") != null)) }
         "watch.set" -> { set(*listOf("monitor" to "on", "minutes" to "minutes", "alertNew" to "alertNew", "alertOutage" to "alertOutage", "alertQuota" to "alertQuota").filter { it.second in a }.map { it.first to a[it.second] }.toTypedArray()); if (a.b("on") == true && (settings().s("family") == null || settings().s("homeGateway") == null)) p.wifi().let { set("homeSsid" to it.ssid, "homeGateway" to it.gateway) }; mapOf("ok" to true) }
         "report.make" -> report()
+        "update.get" -> updates.state()
+        "update.check" -> tell { if (demo) updates.state() else updates.check(a.b("asked") == true) }
+        "update.set" -> { updates.set(a); updates.state() }
+        "update.start" -> job("update") { say -> tell { updates.download(say) } }
         "wake" -> { val w = needWifi(); if (!demo) local.wake(macArg(a), w.ip!!.substringBeforeLast('.') + ".255"); mapOf("ok" to true) }
         "demo.stand" -> { (phone as? DemoPlatform)?.spot = a.d("m") ?: 3.0; mapOf("ok" to true) }
         "home.confirm" -> { val w = needWifi(); set("homeSsid" to w.ssid, "homeGateway" to w.gateway); mapOf("ok" to true) }
@@ -120,10 +126,15 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         "store.put" -> { p.write("ui/" + key(a), Json.str(a["value"])); mapOf("ok" to true) }
         "store.delete" -> { p.write("ui/" + key(a), null); mapOf("ok" to true) }
         "store.keys" -> p.keys("ui/" + (a.s("prefix") ?: "")).map { it.removePrefix("ui/") }
-        "backup.make" -> mapOf("app" to "Router Assistant", "version" to VERSION, "at" to p.now(), "data" to phone.keys("").filter { it != Homes.NOW }.associateWith { k -> if (k.endsWith("settings")) phone.read(k)?.let { try { Json.str(Json.obj(it) - setOf("remember", "monitor")) } catch (e: JsonException) { null } } else phone.read(k) })
+        "backup.make" -> mapOf("app" to "Router Assistant", "version" to VERSION, "at" to p.now(), "data" to phone.keys("").filter { it != Homes.NOW && it != Updates.KEY }.associateWith { k -> if (k.endsWith("settings")) phone.read(k)?.let { try { Json.str(Json.obj(it) - setOf("remember", "monitor")) } catch (e: JsonException) { null } } else phone.read(k) })
         "backup.restore" -> restore(a)
         else -> throw Problem("Unknown request $method", "OTHER")
     }
+
+    private fun <T> tell(f: () -> T): T = try { f() } catch (e: Updates.Problem) { throw Problem(e.message!!, "UPDATE") }
+    /** The checked file, for Android's installer. */
+    fun updateReady(): java.io.File = tell { updates.ready() }
+    fun updateTidy() = updates.tidy()
 
     private fun key(a: Obj) = (a.s("key") ?: "").also { if (!Regex("[A-Za-z0-9_-]{1,60}").matches(it)) throw Problem("Wrong name", "OTHER") }
     private fun macArg(a: Obj) = mac(a.s("mac")) ?: throw Problem("That isn't a device address", "OTHER")
@@ -420,7 +431,8 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
 
     // The watch, run every few minutes while the phone is at home
 
-    fun watch(): Obj {
+    fun watch(): Obj { val r = watchHome(); if (!demo && phone.wifi().connected) try { updates.look() } catch (e: Exception) { }; return r }
+    private fun watchHome(): Obj {
         settle()
         val now = p.now(); val w = p.wifi(); val s = settings()
         // Many homes and cafes share the same router address, so without the name nobody knows where the phone is.
@@ -531,7 +543,7 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
     private fun restore(a: Obj): Obj {
         val b = a.o("backup") ?: throw Problem("That file isn't a backup of this app", "OTHER"); if (b.s("app") != "Router Assistant") throw Problem("That file isn't a backup of this app", "OTHER")
         val data = b.o("data") ?: emptyMap(); var n = 0
-        for ((k, v) in data) if (v is String && Regex("[A-Za-z0-9_/-]{1,80}").matches(k)) { try { Json.parse(v) } catch (e: JsonException) { continue }; if (k.endsWith("settings")) { val keep = homes.settings(k.substringBefore("/", "")); phone.write(k, Json.str(Json.obj(v) + keep.filterKeys { it in setOf("family", "base", "user", "remember", "monitor", "caps") })) } else phone.write(k, v); n++ }
+        for ((k, v) in data) if (v is String && Regex("[A-Za-z0-9_/-]{1,80}").matches(k) && k != Homes.NOW && k != Updates.KEY) { try { Json.parse(v) } catch (e: JsonException) { continue }; if (k.endsWith("settings")) { val keep = homes.settings(k.substringBefore("/", "")); phone.write(k, Json.str(Json.obj(v) + keep.filterKeys { it in setOf("family", "base", "user", "remember", "monitor", "caps") })) } else phone.write(k, v); n++ }
         return mapOf("ok" to true, "count" to n)
     }
 

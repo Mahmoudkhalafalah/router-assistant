@@ -14,6 +14,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Thread { try { engine.updateTidy() } catch (e: Exception) { } }.start()
         val m = getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel(ALERTS, "Alerts", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "New devices, internet drops, limits and quota" })
         m.createNotificationChannel(NotificationChannel(WATCH, "Background watch", NotificationManager.IMPORTANCE_LOW).apply { description = "Shows while the app watches your home Wi-Fi"; setShowBadge(false) })

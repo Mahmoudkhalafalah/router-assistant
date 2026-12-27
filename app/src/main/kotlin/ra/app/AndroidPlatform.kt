@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.ConnectivityManager
@@ -23,6 +24,7 @@ import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import ra.AppFile
 import ra.Files
 import ra.Knock
 import ra.Platform
@@ -37,6 +39,7 @@ import java.net.Inet4Address
 import java.net.Socket
 import java.net.URL
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -132,8 +135,22 @@ class AndroidPlatform(private val c: Context) : Platform {
         hidden.write(key, Base64.encodeToString(byteArrayOf(iv.size.toByte()) + iv + x.doFinal(value.toByteArray()), Base64.NO_WRAP))
     }
 
+    // Updates of the app itself
+
+    override val android: Int get() = Build.VERSION.SDK_INT
+    /** Both flags, because Android 9 and 10 name the signer of a file only when asked the old way. */
+    private val signed = PackageManager.GET_SIGNATURES or if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+    private fun about(i: PackageInfo?): AppFile? {
+        val s = (if (Build.VERSION.SDK_INT >= 28) i?.signingInfo?.apkContentsSigners else null)?.takeIf { it.isNotEmpty() } ?: i?.signatures ?: emptyArray()
+        return AppFile(i?.packageName ?: return null, if (Build.VERSION.SDK_INT >= 28) i.longVersionCode else i.versionCode.toLong(), i.versionName ?: "", s.map { x -> MessageDigest.getInstance("SHA-256").digest(x.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet())
+    }
+    @SuppressLint("PackageManagerGetSignatures")
+    override fun installed(): AppFile? = try { about(c.packageManager.getPackageInfo(c.packageName, signed)) } catch (e: PackageManager.NameNotFoundException) { null }
+    override fun inspect(f: File): AppFile? = about(c.packageManager.getPackageArchiveInfo(f.path, signed))
+    override fun updateFile(): File = File(File(c.cacheDir, "share").apply { mkdirs() }, "update.apk")
+
     override fun notify(id: String, title: String, text: String) {
-        val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).putExtra("tab", if (id.startsWith("new")) "devices" else "net"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).putExtra("tab", if (id.startsWith("new")) "devices" else if (id == "update") "home" else "net"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(c, App.ALERTS).setSmallIcon(R.drawable.note).setColor(0xFF2450B8.toInt()).setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build()
         c.getSystemService(NotificationManager::class.java).notify(id, 2, n)
     }

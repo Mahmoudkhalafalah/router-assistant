@@ -103,6 +103,16 @@ class MainActivity : Activity() {
                 val u = Uri.parse("content://app.routerassistant.share/${f.name}"); val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.clipData = ClipData.newRawUri(null, u)
                 startActivity(Intent.createChooser(i, null)); reply(mapOf("ok" to true))
             }
+            // The file is read and checked again first, away from the screen's thread. Android then asks the person.
+            "install" -> pool.execute {
+                val f = try { app.engine.updateReady() } catch (e: Exception) { null to (e.message ?: "The update isn't ready") }
+                runOnUiThread {
+                    if (f is Pair<*, *>) reply(mapOf("ok" to false, "why" to f.second)) else {
+                        val u = Uri.parse("content://app.routerassistant.share/update.apk"); val i = Intent(Intent.ACTION_VIEW).setDataAndType(u, ShareProvider.APK).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.clipData = ClipData.newRawUri(null, u)
+                        val ok = start(i); reply(mapOf("ok" to ok, "why" to if (ok) null else "This phone has no installer that the app can open"))
+                    }
+                }
+            }
             "watch" -> { WatchService.sync(this, a.b("on") == true, true); reply(mapOf("ok" to true)) }
             else -> throw IOException("Unknown request")
         }

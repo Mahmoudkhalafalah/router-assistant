@@ -27,7 +27,7 @@ class Local(private val p: Platform) {
         try {
             val pool = Executors.newFixedThreadPool(40); val found = ConcurrentHashMap.newKeySet<String>(); val done = java.util.concurrent.atomic.AtomicInteger()
             pool.execute { Igd.search("ssdp:all", 2500, p::bind).distinctBy { it.first }.take(40).forEach { (host, url) -> found += host; upnpName(host, url)?.let { names[host] = it } } }
-            for (i in 1..254) pool.execute { val h = "$base.$i"; try { if (h == ip || alive(h)) { found += h; if (names[h] == null) netbios(h)?.let { names.putIfAbsent(h, it) } } } finally { progress(done.incrementAndGet() * 100 / 254) } }
+            for (i in 1..254) pool.execute { val h = "$base.$i"; try { if (h == ip || alive(h)) { found += h; if (names[h] == null) netbios(h)?.let { names.putIfAbsent(h, it) } } } finally { synchronized(done) { progress(done.incrementAndGet() * 100 / 254) } } }
             pool.shutdown(); pool.awaitTermination(40, TimeUnit.SECONDS); pool.shutdownNow()
             return found.filter { it.startsWith("$base.") }.sortedBy { it.substringAfterLast('.').toInt() }.map { mapOf("ip" to it, "name" to names[it], "self" to (it == ip), "partial" to (prefix < 24)) }
         } finally { p.multicastLock(false) }

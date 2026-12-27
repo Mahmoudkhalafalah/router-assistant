@@ -1,12 +1,11 @@
-New: Huawei fibre routers, such as the EchoLife HG8145V5, and more than one home.
+New: the app finds its own updates.
 
-- Huawei fibre routers: see the connected devices with their signal, the state of the line and the data used by the whole home. Change the Wi-Fi name, password, protection and channel, block up to 8 devices, and restart the router.
-- These routers don't count the data of each device, so the app shows no figures for that.
-- Some providers keep the blocking page for themselves. The app says so when your account doesn't get it.
-- Two routers: the app now keeps one router for each Wi-Fi, each with its own devices, history and rules, and changes to the right one when the phone joins its Wi-Fi. It needs the location permission for that, because Android hides the Wi-Fi name without it.
-- When the phone changes Wi-Fi, the app drops the open router session at once, so nothing of one router goes to another.
-- Finding a router takes fewer questions.
+- Once a day, over Wi-Fi, the app looks at its page on GitHub for a newer version. It shows what is new, and downloads and installs only when you say so. Android asks you to confirm.
+- It checks each file before it installs: the published checksum, the same signing key, and a newer version. Anything else is thrown away.
+- You can skip a version, look for one yourself, or turn the looking off, in the settings at the top right of Home.
 
-The Huawei part follows other open projects that people run on the same model. This app has only been tried on simulated routers, not on a real one yet. After a change, check that the router did what you wanted.
+Install this version by hand, over 1.0.0 to 1.2.0 from this page. It keeps your data. From here on, the app offers the next ones itself.
 
-It installs over versions 1.0.0 to 1.1.1 from this page and keeps your data. The very first file, from before the releases, has to be removed first.
+New here? You need Android 8 or newer. Download the file that ends in .apk, open it, and allow the install when Android asks. The heat map and the checks work with any router. For devices and settings, sign in with your own router's user name and password.
+
+The router functions have been tried on simulated routers only. After a change, check that the router did what you wanted.

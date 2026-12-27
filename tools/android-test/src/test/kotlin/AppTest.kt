@@ -54,6 +54,7 @@ class AppTest {
         a.onBackPressed(); assertTrue(sw.lastEvaluatedJavascript.contains("__back")); c.pause().stop().destroy()
     }
     @Test fun watchRunsAndPlansTheNextLook() {
+        app.engine.call("update.set", mapOf("on" to false)) // the simulated phone can't look up an address on the internet
         app.engine.call("watch.set", mapOf("on" to true)); val s = Robolectric.buildService(WatchService::class.java, Intent().setAction(WatchService.FROM_APP)).create().startCommand(0, 1); val am = shadowOf(app.getSystemService(android.app.AlarmManager::class.java))
         assertNotNull(shadowOf(s.get()).lastForegroundNotification); wait("alarm") { am.scheduledAlarms.isNotEmpty() }; assertNotNull(app.phone.read("settings")); assertTrue(app.phone.read("settings")!!, "watchNote" in app.phone.read("settings")!!)
         app.engine.call("watch.set", mapOf("on" to false)); s.withIntent(Intent()).startCommand(0, 2); wait("stopped") { shadowOf(s.get()).isStoppedBySelf }; wait("no alarm") { am.scheduledAlarms.isEmpty() }
@@ -62,6 +63,21 @@ class AppTest {
         fun boot() { app.sendBroadcast(Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(app.packageName)) }
         boot(); Thread.sleep(400); shadowOf(android.os.Looper.getMainLooper()).idle(); assertNull(shadowOf(app as Application).nextStartedService)
         app.engine.call("watch.set", mapOf("on" to true)); boot(); wait("service") { shadowOf(app as Application).peekNextStartedService() != null }
+    }
+    /** A checked file goes to Android's installer and to nothing else, and only while it is right. The files here are made up; Android's own reader of real files isn't part of this simulation. */
+    @Test fun updateGoesToTheInstallerOnlyWhenRight() {
+        val pm = app.packageManager; val own = shadowOf(pm).getInternalMutablePackageInfo(app.packageName); fun key(b: Int) = arrayOf(android.content.pm.Signature(ByteArray(40) { b.toByte() }))
+        fun info(name: String, code: Int, b: Int) = android.content.pm.PackageInfo().apply { packageName = name; versionCode = code; versionName = "9.0.1"; signatures = key(b); if (android.os.Build.VERSION.SDK_INT >= 28) signingInfo = org.robolectric.shadow.api.Shadow.newInstanceOf(android.content.pm.SigningInfo::class.java).also { shadowOf(it).setSignatures(key(b)) } }
+        own.signatures = key(1); if (android.os.Build.VERSION.SDK_INT >= 28) own.signingInfo = info("x", 1, 1).signingInfo
+        val me = app.phone.installed()!!; assertEquals("app.routerassistant", me.name); assertEquals(1, me.signers.size); val f = app.phone.updateFile(); val b = ByteArray(20_000) { it.toByte() }; val sha = java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+        app.phone.write("update", Json.str(mapOf("offer" to mapOf("version" to "9.0.1", "code" to 900, "size" to b.size, "sha256" to sha, "android" to 26, "notes" to "x"))))
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get(); val web = (a.findViewById<android.view.ViewGroup>(android.R.id.content)).getChildAt(0) as WebView; val sw = shadowOf(web); val br = sw.getJavascriptInterface("Phone"); val call = br.javaClass.getMethod("call", Int::class.java, Boolean::class.java, String::class.java, String::class.java)
+        fun install(id: Int): String { call.invoke(br, id, false, "phone.install", "{}"); wait("answer $id") { sw.lastEvaluatedJavascript?.startsWith("__done($id,") == true }; return sw.lastEvaluatedJavascript }
+        fun nothing(id: Int, part: String) { val r = install(id); assertTrue(r, part in r && "\\\"ok\\\":false" in r); assertNull(shadowOf(a).nextStartedActivity); assertFalse(f.exists()) }
+        nothing(1, "Download it first"); f.writeBytes(b); nothing(2, "can't read the file")
+        for ((i, w) in listOf(info("app.other", 900, 1) to "another app", info("app.routerassistant", 900, 2) to "signed with this app", info("app.routerassistant", 1, 1) to "newer version").withIndex()) { f.writeBytes(b); shadowOf(pm).setPackageArchiveInfo(f.path, w.first); nothing(3 + i, w.second) }
+        f.writeBytes(b); shadowOf(pm).setPackageArchiveInfo(f.path, info("app.routerassistant", 900, 1)); val r = install(9); assertTrue(r, "\\\"ok\\\":true" in r); val i = shadowOf(a).nextStartedActivity; assertEquals(Intent.ACTION_VIEW, i.action); assertEquals("application/vnd.android.package-archive", i.type); assertTrue(i.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val p = Robolectric.setupContentProvider(ShareProvider::class.java, "app.routerassistant.share"); assertEquals(i.type, p.getType(i.data!!)); p.openFile(i.data!!, "r").use { assertEquals(b.size.toLong(), it.statSize) }; assertThrows(java.io.FileNotFoundException::class.java) { p.openFile(i.data!!, "rw") }; c.pause().stop().destroy()
     }
     @Test fun notificationsAreMade() { app.phone.notify("new-1", "New device", "Text"); val n = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications; assertEquals(1, n.size); assertEquals("New device", n[0].extras.getString("android.title")) }
     @Test fun routerPageStaysOnTheRouter() {

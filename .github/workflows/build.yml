@@ -3,6 +3,7 @@ name: Build and release
 # Every push is tested. On main, a version that has no release yet is built, signed and published.
 # To publish a new version: raise versionCode and versionName in app/src/main/AndroidManifest.xml
 # and VERSION in core/src/main/kotlin/ra/Engine.kt, then push to main.
+# Pull requests, also those from forks, only run the tests. They get no secret and can't write anything.
 on:
   push:
     branches: [main]
@@ -102,5 +103,8 @@ jobs:
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Version $version is already published. Raise the version to publish a new one." | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            gh release create "v$version" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Router Assistant $version" --notes-file RELEASE_NOTES.md
+            # The app reads update.json from the newest release, and installs a file only when it matches.
+            tools/update-info.sh "$file" > update.json
+            cat update.json
+            gh release create "v$version" "$file" update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Router Assistant $version" --notes-file RELEASE_NOTES.md
           fi
