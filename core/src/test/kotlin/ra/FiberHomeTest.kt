@@ -25,6 +25,12 @@ class FiberHomeTest {
         assertTrue(f.log.any { it.startsWith("GET / 200 2518B page") } && f.log.any { "ajaxmethod=get_operator 200" in it && "operator_name" in it }, f.log.toString()); assertTrue(f.log.none { "FHTT" in it || "EG_TELECOM" in it })
         val a = FiberHome(Http(f.base, s::viaHttps), 5); a.login(s.user, s.password); assertEquals(FiberHomeFamily.possible - blocking, a.caps); assertEquals(1, s.signIns); a.logout()
     }
+    /** A plain address that shows every visitor one page must not hide the router behind the encrypted one. */
+    @Test fun looksPastOnePageForEverything(): Unit = object : Sim() { override fun handle(r: SimRequest) = SimReply("<html><body><h1>Notice</h1></body></html>") }.use { wall -> FiberHomeSim(strict = true).use { s ->
+        val f = Families.find("localhost") { u -> if (u.protocol == "https") s.viaHttps(u) else java.net.URL(wall.base + u.file).openConnection() as java.net.HttpURLConnection }
+        assertEquals("https://localhost", f.base); assertEquals("fiberhome", f.family?.id); assertFalse(f.onePage)
+        val alone = Families.find(wall.base.removePrefix("http://")) { it.openConnection() as java.net.HttpURLConnection }; assertTrue(alone.reachable && alone.onePage); assertNull(alone.family); assertEquals(wall.base, alone.base)
+    } }
     @Test fun signIn() {
         FiberHomeSim().use { s -> val a = open(s); assertEquals(FiberHomeFamily.possible - blocking, a.caps); assertEquals(1, s.signIns); assertTrue(s.writes.isEmpty()); assertEquals(0, s.trespass); a.logout(); assertFalse(s.open); fails(RouterException.Code.SESSION) { a.info() }; assertEquals(1, s.signIns) }
         FiberHomeSim(account = 2).use { s -> val a = open(s); assertEquals(FiberHomeFamily.possible, a.caps); assertNull(a.why(Cap.BLOCK)); a.logout(); assertFalse(s.open) }

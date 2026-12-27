@@ -54,6 +54,11 @@ class EngineTest {
         val e = engine(phone(s)); val r = e.o("report.make").s("text")!!; e.close()
         for (x in listOf("not recognised", "file: js/app.1a2b.js", "part: app", "app.1a2b.js: /api/v9/state", "app.1a2b.js: get_line_state")) assertTrue(x in r, "$x\n$r"); for (x in listOf("FHTT", "SECRETWORD", "025E")) assertFalse(x in r, "$x\n$r")
     }
+    @Test fun reportSaysWhenItCannotTell(): Unit = object : Sim() { override fun handle(r: SimRequest) = SimReply("<html><body>Notice</body></html>") }.use { s ->
+        val p = phone(s); val e = engine(p); fun r() = e.o("report.make").s("text")!!
+        r().let { assertTrue("can't tell which router" in it && "last check: this is the first" in it, it); assertFalse("Home" in it, it) }; assertTrue("last check: yes" in r())
+        p.now = p.now.copy(ssid = "Cafe"); r().let { assertTrue("last check: no" in it, it); assertFalse("Cafe" in it, it) }; p.now = p.now.copy(ssid = null); assertTrue("hides its name" in r()); assertEquals(true, e.o("router.find")["onePage"]); e.close()
+    }
     /** A sign-in that failed is what a report is most needed for. */
     @Test fun reportTellsOfTheLastSignIn(): Unit = FiberHomeSim().use { s ->
         val e = engine(phone(s)); assertFailsWith<RouterException> { e.signIn(FiberHomeFamily.id, "nope", user = "owner") }

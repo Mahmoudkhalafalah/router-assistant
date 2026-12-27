@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-const val VERSION = "1.1.0"
+const val VERSION = "1.1.1"
 
 /** Everything the screens and the background watch can ask for. The answers are plain maps, ready for JSON. */
 class Engine(val p: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com") {
@@ -127,7 +127,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         val i = openIgd(h)
         return mapOf("host" to h, "base" to f.base, "reachable" to f.reachable, "error" to f.error, "family" to f.family?.id, "label" to f.family?.label, "model" to (f.match?.model ?: i?.model), "confidence" to f.match?.confidence,
             "user" to f.family?.defaultUser, "asksUser" to (f.family?.asksUser ?: true), "can" to f.family?.possible?.map { it.name }, "tested" to f.family?.testedOn, "reported" to f.family?.reported,
-            "maker" to i?.maker, "upnp" to (i != null), "secure" to f.base.startsWith("https"), "wifi" to w.ssid, "known" to (settings().s("base") == f.base))
+            "maker" to i?.maker, "onePage" to f.onePage, "upnp" to (i != null), "secure" to f.base.startsWith("https"), "wifi" to w.ssid, "known" to (settings().s("base") == f.base))
     }
     private var lastFound: Families.Found? = null
     /** For the router check, when the last sign-in failed. */
@@ -460,6 +460,8 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         b.append("Router check, Router Assistant $VERSION\n\n")
         l("Kind", f?.family?.let { "${it.label} (${f.match!!.confidence}%: ${f.match.evidence})" } ?: if (f?.reachable == true) "not recognised" else "no answer: ${f?.error}")
         f?.others?.forEach { l("Also possible", it.first.label) }
+        if (f?.onePage == true && f.family == null) b.append("Every address gave the same page, so the app can't tell which router this is. It may be a notice, a sign-in page of the Wi-Fi, or another box than your router.\n")
+        val name = w.ssid; val before = settings().s("checkedOn"); l("Same Wi-Fi as the last check", if (name == null) "can't tell, Android hides its name from the app" else if (before == null) "this is the first" else if (name == before) "yes" else "no"); if (name != null) set("checkedOn" to name)
         l("Page", f?.base?.substringBefore(":")); f?.clues?.forEach { b.append("  ").append(hide(it)).append('\n') }
         val i = w.gateway?.let { openIgd(it) }; l("UPnP", if (i == null) "no answer" else listOfNotNull(i.maker, i.model).joinToString(" ")); if (i != null) i.status().let { l("  counts data", it.rx != null); l("  says connected", it.connected) }
         f?.log?.forEach { b.append("  ").append(it).append('\n') }

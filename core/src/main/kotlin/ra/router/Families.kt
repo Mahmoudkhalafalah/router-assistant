@@ -7,27 +7,33 @@ object Families {
     val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily)
     fun byId(id: String?): Family? = all.firstOrNull { it.id == id }
 
-    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null)
+    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null, val onePage: Boolean = false)
 
     /** Looks at the router's open pages only: no sign-in and no change. */
     fun find(host: String, open: (java.net.URL) -> java.net.HttpURLConnection): Found {
-        var last: String? = null
-        val clues = ArrayList<String>()
-        for (base in listOf("http://$host", "https://$host")) {
-            val http = Http(base, open, 4000)
-            val home = try { http.get("/") } catch (e: IOException) { last = "no answer over " + base.substringBefore(":"); continue }
-            // Some routers send every visitor to HTTPS.
-            val real = if (home.url.startsWith("https://") && base.startsWith("http://")) "https://$host" else base
-            if (real != base) clues += "sends to: https"
-            val h = if (real == base) http else Http(real, open, 4000).also { try { it.get("/") } catch (e: IOException) { } }
-            home.header("Server")?.let { clues += "server: ${it.take(60)}" }
-            Regex("<title>([^<]{1,80})", RegexOption.IGNORE_CASE).find(home.text)?.let { clues += "title: ${it.groupValues[1].trim()}" }
-            clues += structure(home.text)
-            Regex("<input[^>]+(?:id|name)=[\"']([A-Za-z0-9_.-]{1,40})", RegexOption.IGNORE_CASE).findAll(home.text).take(15).forEach { clues += "field: ${it.groupValues[1]}" }
-            val hits = all.mapNotNull { f -> try { f.detect(h)?.let { f to it } } catch (e: Exception) { null } }.sortedByDescending { it.second.confidence }
-            return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList())
-        }
-        return Found("http://$host", false, null, null, emptyList(), clues, emptyList(), last)
+        val plain = look("http://$host", host, open, false)
+        if (plain.reachable && !plain.onePage) return plain
+        // Nothing, or one page for every address, says nothing about the router. Its encrypted address may.
+        val safe = look("https://$host", host, open, false)
+        if (safe.reachable && !safe.onePage) return safe
+        return if (plain.reachable) look("http://$host", host, open, true) else if (safe.reachable) look("https://$host", host, open, true) else safe
+    }
+
+    /** [insist] asks every family even when the router gives one page for everything, since some answer only their own services. */
+    private fun look(base: String, host: String, open: (java.net.URL) -> java.net.HttpURLConnection, insist: Boolean): Found {
+        val http = Http(base, open, 4000); val clues = ArrayList<String>()
+        val home = try { http.get("/") } catch (e: IOException) { return Found("http://$host", false, null, null, emptyList(), clues, emptyList(), "no answer over " + base.substringBefore(":")) }
+        // Some routers send every visitor to HTTPS.
+        val real = if (home.url.startsWith("https://") && base.startsWith("http://")) "https://$host" else base
+        if (real != base) clues += "sends to: https"
+        val h = if (real == base) http else Http(real, open, 4000).also { try { it.get("/") } catch (e: IOException) { } }
+        val one = home.code == 200 && home.bytes.isNotEmpty() && listOf("/nothing-here", "/cgi-bin/nothing-here?x=1").all { try { h.get(it).let { r -> r.code == 200 && r.bytes.contentEquals(home.bytes) } } catch (e: IOException) { false } }
+        home.header("Server")?.let { clues += "server: ${it.take(60)}" }
+        Regex("<title>([^<]{1,80})", RegexOption.IGNORE_CASE).find(home.text)?.let { clues += "title: ${it.groupValues[1].trim()}" }
+        clues += structure(home.text)
+        Regex("<input[^>]+(?:id|name)=[\"']([A-Za-z0-9_.-]{1,40})", RegexOption.IGNORE_CASE).findAll(home.text).take(15).forEach { clues += "field: ${it.groupValues[1]}" }
+        val hits = if (one && !insist) emptyList() else all.mapNotNull { f -> try { f.detect(h)?.let { f to it } } catch (e: Exception) { null } }.sortedByDescending { it.second.confidence }
+        return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList(), onePage = one)
     }
 
     private val NAMES = Regex("ajaxmethod|XHR\\.get|get_operator|sessionid|acsRandom|webpack|vue|react|angular|jquery|_tag=|luci|getinfo|FHNCAPIS|FHAPIS|csrf|nginx|polyfill", RegexOption.IGNORE_CASE)
