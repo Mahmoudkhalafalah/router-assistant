@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 object DevServer {
     @JvmStatic fun main(a: Array<String>) {
         val port = a.getOrNull(0)?.toInt() ?: 8123; val web = File(a.getOrNull(1) ?: "app/src/main/assets/web"); val vendors = File(web.parentFile, "vendors.txt").readText()
-        val sim: Sim = when (a.getOrNull(2)) { "huawei" -> HuaweiHomeSim(); "vue" -> ZteVueSim(); "archer" -> TpLinkArcherSim(); "openwrt" -> OpenWrtSim(); "mobile" -> HuaweiMobileSim(); "gdpr" -> TpLinkGdprSim(GdprSimKind.values().first()); "mikrotik" -> MikroTikSim(); "xiaomi" -> XiaomiSim(); "zteold" -> ZteOldSim(); else -> ZteNewSim() }
+        val sim: Sim = when (a.getOrNull(2)) { "huawei" -> HuaweiHomeSim(); "vue" -> ZteVueSim(); "archer" -> TpLinkArcherSim(); "openwrt" -> OpenWrtSim(); "mobile" -> HuaweiMobileSim(); "gdpr" -> TpLinkGdprSim(GdprSimKind.values().first()); "mikrotik" -> MikroTikSim(); "xiaomi" -> XiaomiSim(); "zteold" -> ZteOldSim(); "fiberhome" -> FiberHomeSim(); "fiberadmin" -> FiberHomeSim(account = 2); else -> ZteNewSim() }
         val p = FakePhone(sim.base.removePrefix("http://")).apply { time = System.currentTimeMillis() }; val phone = object : FakePhone(p.gateway) { override fun now() = System.currentTimeMillis(); override fun vendors() = vendors }
         val real = Engine(phone, find = { h -> Families.find(h, phone::open) }); val demo = Engine(DemoPlatform { vendors }, true)
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", port), 0); s.executor = Executors.newCachedThreadPool()

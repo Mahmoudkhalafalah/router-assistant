@@ -16,14 +16,14 @@ class EngineTest {
     /** Every simulated router must be recognised as itself, without a sign-in or a change. */
     @Test fun recognisesEachRouter() {
         val sims: List<Pair<String, () -> Sim>> = listOf("zte-new" to { ZteNewSim() }, "zte-new" to { ZteNewSim(cousin = true) }, ZteVueFamily.id to { ZteVueSim() }, ZteOldFamily.id to { ZteOldSim() }, HuaweiHomeFamily.id to { HuaweiHomeSim() }, HuaweiHomeFamily.id to { HuaweiHomeSim(newer = true) },
-            HuaweiMobileFamily.id to { HuaweiMobileSim() }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.CLASSIC) }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.SG) }, OpenWrtFamily.id to { OpenWrtSim() }, MikroTikFamily.id to { MikroTikSim() }, XiaomiFamily.id to { XiaomiSim() }) + GdprSimKind.values().map { k -> TpLinkGdprFamily.id to { TpLinkGdprSim(k) } }
+            HuaweiMobileFamily.id to { HuaweiMobileSim() }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.CLASSIC) }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.SG) }, OpenWrtFamily.id to { OpenWrtSim() }, MikroTikFamily.id to { MikroTikSim() }, XiaomiFamily.id to { XiaomiSim() }, FiberHomeFamily.id to { FiberHomeSim() }, FiberHomeFamily.id to { FiberHomeSim(profile = "ALGERIA_TELECOM", model = "HG6145F1") }) + GdprSimKind.values().map { k -> TpLinkGdprFamily.id to { TpLinkGdprSim(k) } }
         for ((id, make) in sims) make().use { s -> val f = Families.find(s.base.removePrefix("http://")) { it.openConnection() as java.net.HttpURLConnection }; assertEquals(id, f.family?.id, "${s.javaClass.simpleName} others=${f.others.map { it.first.id }}") }
     }
 
     /** The same path that a person takes, on each router: find, sign in, look, advice, report. */
     @Test fun wholePathOnEachRouter() {
         val sims: List<Triple<String, String?, () -> Sim>> = listOf(Triple("zte-new", null) { ZteNewSim() }, Triple(ZteVueFamily.id, null) { ZteVueSim() }, Triple(ZteOldFamily.id, null) { ZteOldSim() }, Triple(HuaweiHomeFamily.id, null) { HuaweiHomeSim() }, Triple(HuaweiMobileFamily.id, null) { HuaweiMobileSim() },
-            Triple(TpLinkArcherFamily.id, null) { TpLinkArcherSim() }, Triple(TpLinkGdprFamily.id, null) { TpLinkGdprSim(GdprSimKind.values().first()) }, Triple(OpenWrtFamily.id, null) { OpenWrtSim() }, Triple(MikroTikFamily.id, null) { MikroTikSim() }, Triple(XiaomiFamily.id, null) { XiaomiSim() })
+            Triple(TpLinkArcherFamily.id, null) { TpLinkArcherSim() }, Triple(TpLinkGdprFamily.id, null) { TpLinkGdprSim(GdprSimKind.values().first()) }, Triple(OpenWrtFamily.id, null) { OpenWrtSim() }, Triple(MikroTikFamily.id, null) { MikroTikSim() }, Triple(XiaomiFamily.id, null) { XiaomiSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim(account = 2) })
         for ((id, user, make) in sims) make().use { s ->
             val e = engine(phone(s)); try {
                 e.signIn(id, user = user)
@@ -36,6 +36,14 @@ class EngineTest {
                 assertFalse(Json.str(e.o("backup.make")).contains("test-pass-1"))
             } finally { e.close() }
         }
+    }
+
+    /** The ordinary account of this router has no blocking page. The app says so, and never asks the router for it. */
+    @Test fun saysWhyBlockingIsMissing(): Unit = FiberHomeSim().use { s ->
+        val e = engine(phone(s)); e.signIn(FiberHomeFamily.id, user = "owner")
+        assertTrue("administrator" in e.o("devices.list").s("whyNoBlock")!!); assertTrue("administrator" in assertFailsWith<Engine.Problem> { e.o("device.block", "mac" to "3C:5A:B4:00:00:10") }.message!!)
+        val r = e.o("report.make").s("text")!!; assertTrue("Account: ordinary" in r && "EG_TELECOM" in r && "Fields of a device: HostName" in r && "ajaxmethod=get_lan_status" in r, r); for (bad in listOf("FHTT", "owner", "02:00:5E")) assertFalse(bad in r, r)
+        assertEquals(0, s.trespass); assertTrue(s.writes.isEmpty()); e.close()
     }
 
     @Test fun wrongPasswordIsTriedOnce(): Unit = ZteNewSim().use { s ->

@@ -4,7 +4,7 @@ import ra.net.Http
 import java.io.IOException
 
 object Families {
-    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily)
+    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily)
     fun byId(id: String?): Family? = all.firstOrNull { it.id == id }
 
     class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null)

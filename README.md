@@ -22,6 +22,7 @@ Each adapter says what it can do in `caps`, and the screens show only that. None
 | OpenWrt | yes | yes | yes | yes |
 | MikroTik | yes | yes | yes | yes |
 | Xiaomi | yes | yes | yes | yes |
+| FiberHome (HG6145 series) | yes | only with the administrator's account | yes | yes |
 
 To add one: implement `Family` and `RouterAdapter`, list it in `Families.kt`, and write a simulated router with tests in `core/src/test`. The in-app "Router check" report gives the facts that are needed.
 

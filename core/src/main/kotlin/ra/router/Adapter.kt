@@ -81,6 +81,10 @@ interface RouterAdapter {
     fun radios(): List<Radio> = no()
     fun updateRadio(id: String, change: RadioChange): Unit = no()
     fun reboot(): Unit = no()
+    /** In plain words, why an ability is missing, when the adapter knows it. */
+    fun why(cap: Cap): String? = null
+    /** For the router check: how this router answered. Never a name, address, password or serial number. */
+    fun facts(): List<String> = emptyList()
 }
 
 fun no(): Nothing = throw RouterException("This router doesn't offer that to the app", RouterException.Code.UNSUPPORTED)

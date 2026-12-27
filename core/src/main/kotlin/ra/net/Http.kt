@@ -69,7 +69,7 @@ class Http(val base: String, private val open: (URL) -> HttpURLConnection = { it
         return out.toByteArray()
     }
 
-    private fun tagOf(q: String?): String = Regex("(?:^|&)(_tag|form|nextpage)=([A-Za-z0-9_./-]+)").find(q ?: "")?.let { "?${it.groupValues[1]}=${it.groupValues[2]}" } ?: ""
+    private fun tagOf(q: String?): String = Regex("(?:^|&)(_tag|form|nextpage|ajaxmethod)=([A-Za-z0-9_./-]+)").find(q ?: "")?.let { "?${it.groupValues[1]}=${it.groupValues[2]}" } ?: ""
 
     private fun cookie(raw: String) {
         val parts = raw.split(";"); val i = parts[0].indexOf('='); if (i <= 0) return

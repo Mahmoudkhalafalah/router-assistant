@@ -1,7 +1,11 @@
-First version. For Android 8.0 and newer.
+New: FiberHome routers of the HG6145 series, such as the HG6145F3.
 
-Heat map, channel check and advice, devices with their data use, blocking and limits, router settings with undo, speed test and outages.
+- See the connected devices with their signal, the state of the line, and the data used by the whole home.
+- Change the Wi-Fi name, password, protection and channel, and restart the router.
+- Blocking devices works only with the router's administrator account, because the router shows that page to no one else. The app says so when your account doesn't have it.
+- These routers don't count the data of each device, so the app shows no figures for that.
+- The router check now also lists how the router answered, without names, addresses or passwords.
 
-It has been tested on simulated phones and routers only, not on a real phone or router yet. What it can do with a router depends on the model, and the app shows only what the router offers.
+This follows the router's own pages and other open projects. It was tested on a simulated router only, not on a real one yet. After a change, check that the router did what you wanted.
 
-To install: open the APK file below on the phone, and allow the install when Android asks. A newer version installs over an older one and keeps its data.
+It installs over version 1.0.0 from this page and keeps its data. The very first file, from before the releases, has to be removed first.

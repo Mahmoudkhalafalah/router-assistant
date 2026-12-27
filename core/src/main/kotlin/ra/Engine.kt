@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-const val VERSION = "1.0.0"
+const val VERSION = "1.1.0"
 
 /** Everything the screens and the background watch can ask for. The answers are plain maps, ready for JSON. */
 class Engine(val p: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com") {
@@ -229,7 +229,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
         }
         val here = list.map { row(it.mac, it) }; val seen = list.map { it.mac }.toSet()
         val gone = known.filter { it.key !in seen && (it.value.l("last") ?: 0) > now - 30L * 86400_000 }.map { row(it.key, null) }
-        mapOf("list" to (here + gone), "caps" to r.caps.map { it.name }, "at" to now, "canCount" to (Cap.DEVICE_USAGE in r.caps))
+        mapOf("list" to (here + gone), "caps" to r.caps.map { it.name }, "at" to now, "canCount" to (Cap.DEVICE_USAGE in r.caps), "whyNoBlock" to r.why(Cap.BLOCK))
     }
 
     private fun history(m: String, days: Int): Obj {
@@ -239,7 +239,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
     }
 
     private fun block(m: String, name: String?, sure: Boolean) = withRouter { r ->
-        if (Cap.BLOCK !in r.caps) throw Problem("This router doesn't let the app block devices. Open the router's own page to do it there.", "UNSUPPORTED")
+        if (Cap.BLOCK !in r.caps) throw Problem(r.why(Cap.BLOCK) ?: "This router doesn't let the app block devices. Open the router's own page to do it there.", "UNSUPPORTED")
         val d = r.devices().firstOrNull { it.mac == m }; val w = p.wifi()
         if (d?.ip != null && d.ip == w.ip) throw Problem("That is this phone. Blocking it would lock you out.", "SELF")
         if (d?.ip != null && d.ip == w.gateway) throw Problem("That is the router itself.", "SELF")
@@ -470,6 +470,7 @@ class Engine(val p: Platform, val demo: Boolean = false, private val find: ((Str
                 if (Cap.WIFI in r.caps) tryIt("Networks") { r.networks().joinToString("; ") { "${it.band} GHz ${if (it.enabled) "on" else "off"} ${it.security} guest ${it.guest} password readable ${it.password != null}" } }
                 tryIt("Bands") { r.radios().joinToString("; ") { "${it.band} GHz channel ${it.channel} auto ${it.autoChannel} width ${it.widthMhz} offers ${it.channels}" } }
                 if (Cap.BLOCKED_LIST in r.caps) tryIt("Blocked list") { "${r.blocked().size} entries" }
+                r.facts().forEach { b.append("  ").append(it).append('\n') }
                 b.append("Requests\n"); http?.log?.forEach { b.append("  ").append(it).append('\n') }
             }
         } catch (e: Problem) { l("\nSigned in", "no") } catch (e: RouterException) { l("\nSign-in", "failed (${e.code})") }

@@ -214,12 +214,12 @@ function devRender() {
     <input type="search" id="dq" placeholder="Search by name or address" aria-label="Search devices" value="${esc(devFind)}">
     <div class="seg"><button data-df="online" aria-pressed="${devFilter === 'online'}">Online</button><button data-df="all" aria-pressed="${devFilter === 'all'}">All ${dev.list.length}</button><button data-df="blocked" aria-pressed="${devFilter === 'blocked'}">Blocked ${n(d => d.blocked) || ''}</button></div>
     ${devFilter === 'blocked' ? '<div id="bl"></div>' : `<div class="list">${l.map(devRow).join('') || '<div class="item sub">No device fits.</div>'}</div>`}
-    ${dev.canCount ? '' : note('This router doesn’t tell how much each device uses, so the app shows no figures for it.')}${dev.caps.includes('BLOCK') ? '' : note('This router doesn’t let the app block devices. You can do it on the router’s own page.')}
+    ${dev.canCount ? '' : note('This router doesn’t tell how much each device uses, so the app shows no figures for it.')}${dev.caps.includes('BLOCK') ? '' : note(esc(dev.whyNoBlock || 'This router doesn’t let the app block devices. You can do it on the router’s own page.'))}
     <button class="btn wide" data-act="findLocal">${I('search')}Search with the phone only</button></div>`);
   view.scrollTop = y; const i = $('#dq'); if (hadFocus) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } i.oninput = () => { devFind = i.value; devRender(); }; if (devFilter === 'blocked') blockedList();
 }
 async function blockedList() {
-  const e = $('#bl'); if (!dev.caps.includes('BLOCKED_LIST')) { e.innerHTML = note('This router doesn’t show its blocked list to the app.'); return; } e.innerHTML = busy('Reading the blocked list');
+  const e = $('#bl'); if (!dev.caps.includes('BLOCKED_LIST')) { e.innerHTML = note(esc(dev.whyNoBlock || 'This router doesn’t show its blocked list to the app.')); return; } e.innerHTML = busy('Reading the blocked list');
   try { const l = await api('blocked.list'); if (!e.isConnected) return; e.innerHTML = l.length ? `<div class="list">${l.map(b => `<div class="item"><span class="badge bad">${I('block')}</span><div class="grow"><b class="clip" style="display:block">${esc(b.name || b.vendor || 'Unnamed device')}</b><span class="sub num">${b.byRule ? 'By a limit you set' : b.mac}</span></div><button class="btn small" data-act="unblock" data-mac="${b.mac}">Unblock</button></div>`).join('')}</div>` : `<div class="card empty"><span class="badge good">${I('check')}</span><h2>Nobody is blocked</h2></div>`; } catch (x) { e.innerHTML = problem(x); }
 }
 
