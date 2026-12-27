@@ -36,6 +36,14 @@ class AppTest {
         var s: Scan? = null; kotlin.concurrent.thread { s = app.phone.scan() }; wait("scan") { s != null }
         assertEquals(listOf("wpa2", "wpa+wpa2", "open", "wpa2+wpa3", "wpa3", null), s!!.list.map { it.security }); assertTrue(s!!.list[0].wps); assertEquals(40, s!!.list[1].width); assertEquals(5190, s!!.list[1].center); assertEquals(2437, s!!.list[0].center); assertNull(s!!.problem) // the simulated phone does not say whether a scan was new
     }
+    /** From Android 11 on, an access point's own words come with a scan. */
+    @Test fun readsWhatTheAccessPointSays() {
+        val b = "54:bb:cc:00:11:22"; val wm = app.getSystemService(WifiManager::class.java); val s = ShadowScanResult.newInstance("A", b, "[ESS]", -50, 2437)
+        val word = "TP-LINK".toByteArray(); val ie = byteArrayOf(0, 0x50, 0xF2.toByte(), 4, 0x10, 0x21, 0, word.size.toByte()) + word
+        if (android.os.Build.VERSION.SDK_INT >= 30) { val k = Class.forName("android.net.wifi.ScanResult\$InformationElement"); val one = k.getDeclaredConstructor(Int::class.java, Int::class.java, ByteArray::class.java).apply { isAccessible = true }.newInstance(221, 0, ie); val l = java.lang.reflect.Array.newInstance(k, 1); java.lang.reflect.Array.set(l, 0, one); ScanResult::class.java.getDeclaredField("informationElements").apply { isAccessible = true }.set(s, l) }
+        shadowOf(wm).setScanResults(listOf(s)); assertTrue(app.phone.says(b.uppercase()).isEmpty()); allow("android.permission.ACCESS_FINE_LOCATION")
+        assertEquals(if (android.os.Build.VERSION.SDK_INT >= 30) mapOf("maker" to "TP-LINK") else emptyMap<String, String>(), app.phone.says(b.uppercase())); assertTrue(app.phone.says("00:00:00:00:00:01").isEmpty())
+    }
     @Test fun keepsFilesAndVendors() { val p = app.phone; p.write("ui/plan-1", "[1]"); assertEquals("[1]", AndroidPlatform(app).read("ui/plan-1")); assertEquals(listOf("ui/plan-1"), p.keys("ui/")); assertTrue(p.vendors()!!.lines().size > 1000); assertNull(p.secret("router")) }
 
     @Test fun activityServesTheScreensAndAnswers() {

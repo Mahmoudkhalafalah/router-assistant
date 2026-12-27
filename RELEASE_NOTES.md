@@ -1,10 +1,10 @@
-New: the app finds its own updates.
+New: the app often knows which router you have, without its label.
 
-- Once a day, over Wi-Fi, the app looks at its page on GitHub for a newer version. It shows what is new, and downloads and installs only when you say so. Android asks you to confirm.
-- It checks each file before it installs: the published checksum, the same signing key, and a newer version. Anything else is thrown away.
-- You can skip a version, look for one yourself, or turn the looking off, in the settings at the top right of Home.
-
-Install this version by hand, over 1.0.0 to 1.2.0 from this page. It keeps your data. From here on, the app offers the next ones itself.
+- The app puts together what a router tells everyone on its Wi-Fi: its page, its open network service, its Wi-Fi signal (from Android 11 on) and the maker of its Wi-Fi address. It shows the likely brand and model, and how sure it is. Allow location for the last two.
+- A router that the app doesn't know has a clearer screen, which says what works anyway.
+- Many such routers tell how much data the whole home uses. The app can now count that without a sign-in.
+- New kind: DSL modem routers with Realtek pages, such as the TP-Link TD-W8961N v5. The app shows devices on the Wi-Fi and the line speed, and blocks devices on the Wi-Fi. The router doesn't say which devices on a cable are on.
+- The router check starts with the best guess and what it rests on.
 
 New here? You need Android 8 or newer. Download the file that ends in .apk, open it, and allow the install when Android asks. The heat map and the checks work with any router. For devices and settings, sign in with your own router's user name and password.
 

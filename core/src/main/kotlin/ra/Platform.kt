@@ -37,6 +37,8 @@ interface Platform {
     fun notify(id: String, title: String, text: String)
     fun vendors(): String?
     fun multicastLock(on: Boolean) {}
+    /** What this access point says of itself in its Wi-Fi signal, from the last scan: maker, model and number. Never a serial number. */
+    fun says(bssid: String): Map<String, String> = emptyMap()
     // For updates of the app itself
     val android: Int get() = 26
     fun installed(): AppFile? = null

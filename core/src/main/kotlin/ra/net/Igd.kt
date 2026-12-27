@@ -7,7 +7,7 @@ import java.net.SocketTimeoutException
 import java.net.URL
 
 /** The open UPnP service that many routers have on: internet state, address and data counters, without a sign-in. */
-class Igd(private val http: Http, private val services: List<Pair<String, String>>, val name: String?, val maker: String?, val model: String?) {
+class Igd(private val http: Http, private val services: List<Pair<String, String>>, val name: String?, val maker: String?, val model: String?, val number: String? = null, val about: String? = null) {
     data class Status(val connected: Boolean?, val uptimeSec: Long?, val ip: String?, val rx: Long?, val tx: Long?, val lineDownKbps: Long?, val lineUpKbps: Long?, val lastError: String?)
 
     private fun call(kind: String, action: String): Map<String, String>? {
@@ -40,7 +40,7 @@ class Igd(private val http: Http, private val services: List<Pair<String, String
             val x = try { http.get(url.file).text } catch (e: Exception) { return null }
             fun tag(t: String, s: String) = Regex("<$t>\\s*([^<]*?)\\s*</$t>").find(s)?.groupValues?.get(1)?.takeIf { it.isNotEmpty() }
             val services = Regex("<service>([\\s\\S]*?)</service>").findAll(x).mapNotNull { m -> val t = tag("serviceType", m.groupValues[1]); val p = tag("controlURL", m.groupValues[1]); if (t != null && p != null && "WAN" in t) t to p else null }.toList()
-            return if (services.isEmpty()) null else Igd(http, services, tag("friendlyName", x), tag("manufacturer", x), tag("modelName", x))
+            return if (services.isEmpty()) null else Igd(http, services, tag("friendlyName", x), tag("manufacturer", x), tag("modelName", x), tag("modelNumber", x), tag("modelDescription", x)?.take(60))
         }
 
         /** Asks the Wi-Fi which devices offer something. Returns address to description link. */

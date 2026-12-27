@@ -26,6 +26,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import ra.AppFile
 import ra.Files
+import ra.Identify
 import ra.Knock
 import ra.Platform
 import ra.Scan
@@ -104,6 +105,13 @@ class AndroidPlatform(private val c: Context) : Platform {
     private fun seen(s: ScanResult): Seen {
         val width = when (s.channelWidth) { ScanResult.CHANNEL_WIDTH_20MHZ -> 20; ScanResult.CHANNEL_WIDTH_40MHZ -> 40; ScanResult.CHANNEL_WIDTH_80MHZ -> 80; 5 -> 320; else -> 160 }
         return Seen(s.SSID ?: "", (s.BSSID ?: "").uppercase(), s.level, s.frequency, width, s.centerFreq0.takeIf { width > 20 && it > 0 } ?: s.frequency, security(s.capabilities ?: ""), "WPS" in (s.capabilities ?: ""), if (Build.VERSION.SDK_INT >= 30) standard(s.wifiStandard) else null)
+    }
+
+    /** From Android 11 on, a scan also holds what each access point says of itself. The methods are written out, because hidden fields have the same names. */
+    @SuppressLint("MissingPermission")
+    override fun says(bssid: String): Map<String, String> {
+        if (Build.VERSION.SDK_INT < 30 || !mayLocate()) return emptyMap()
+        return try { wm.scanResults?.firstOrNull { it.BSSID.equals(bssid, true) }?.getInformationElements()?.filter { it.getId() == 221 }?.map { e -> val b = e.getBytes(); ByteArray(b.remaining()).also { b.get(it) } }?.map(Identify::wps)?.firstOrNull { it.isNotEmpty() } } catch (e: SecurityException) { null } ?: emptyMap()
     }
 
     override fun open(url: URL): HttpURLConnection = (network() ?: throw IOException("The phone isn't on Wi-Fi")).openConnection(url) as HttpURLConnection

@@ -4,10 +4,10 @@ import ra.net.Http
 import java.io.IOException
 
 object Families {
-    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily, HuaweiFiberFamily)
+    val all: List<Family> = listOf(ZteNewFamily, ZteVueFamily, ZteOldFamily, HuaweiHomeFamily, HuaweiMobileFamily, TpLinkArcherFamily, TpLinkGdprFamily, OpenWrtFamily, MikroTikFamily, XiaomiFamily, FiberHomeFamily, HuaweiFiberFamily, RealtekDslFamily)
     fun byId(id: String?): Family? = all.firstOrNull { it.id == id }
 
-    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null, val onePage: Boolean = false, internal val to: String? = null)
+    class Found(val base: String, val reachable: Boolean, val family: Family?, val match: Match?, val others: List<Pair<Family, Match>>, val clues: List<String>, val log: List<String>, val error: String? = null, val onePage: Boolean = false, val signs: List<ra.Identify.Clue> = emptyList(), internal val to: String? = null)
 
     /** Looks at the router's open pages only: no sign-in and no change. */
     fun find(host: String, open: (java.net.URL) -> java.net.HttpURLConnection): Found {
@@ -28,6 +28,10 @@ object Families {
         return url?.takeIf { u -> try { java.net.URL(u).host.equals(name, true) } catch (e: java.net.MalformedURLException) { false } }?.takeIf { it != at }
     }
 
+    private fun fields(t: String) = Regex("<input[^>]+(?:id|name)=[\"']?([A-Za-z0-9_.-]{1,40})", RegexOption.IGNORE_CASE).findAll(t).take(15).map { "field: ${it.groupValues[1]}" }.toList()
+    /** The page of the same router that a small page sends its visitors to, without leaving the address. */
+    internal fun door(t: String): String? = if (t.length > 6000) null else Regex("location(?:\\.href)?\\s*=\\s*[\"'](?:\\./|/)?([\\w./-]{1,60}\\.(?:html?|asp|lua|php|cgi|jsp))[\"']|(?:replace|assign)\\(\\s*[\"'](?:\\./|/)?([\\w./-]{1,60}\\.(?:html?|asp|lua|php|cgi|jsp))[\"']", RegexOption.IGNORE_CASE).find(t)?.let { m -> "/" + m.groupValues.drop(1).first { it.isNotEmpty() } }
+
     /** [insist] asks every family even when the router gives one page for everything, since some answer only their own services. */
     private fun look(base: String, host: String, open: (java.net.URL) -> java.net.HttpURLConnection, insist: Boolean): Found {
         val http = Http(base, open, 4000); val clues = ArrayList<String>()
@@ -36,20 +40,24 @@ object Families {
         val real = if (home.url.startsWith("https://") && base.startsWith("http://")) "https://$host" else base
         if (real != base) clues += "sends to: https"
         val h = if (real == base) http else Http(real, open, 4000).also { try { it.get("/") } catch (e: IOException) { } }
-        val one = home.code == 200 && home.bytes.isNotEmpty() && listOf("/nothing-here", "/cgi-bin/nothing-here?x=1").all { try { h.get(it).let { r -> r.code == 200 && r.bytes.contentEquals(home.bytes) } } catch (e: IOException) { false } }
+        var one = home.code == 200 && home.bytes.isNotEmpty() && listOf("/nothing-here", "/cgi-bin/nothing-here?x=1").all { try { h.get(it).let { r -> r.code == 200 && r.bytes.contentEquals(home.bytes) } } catch (e: IOException) { false } }
+        // One small page that leads to a sign-in page is a clear answer, unlike one page for everything.
+        val next = if (one) door(home.text)?.let { d -> try { h.get(d).takeIf { it.code == 200 && it.bytes.isNotEmpty() && !it.bytes.contentEquals(home.bytes) }?.let { d to it.text } } catch (e: IOException) { null } } else null
+        if (next != null) { one = false; clues += "page of every address leads to: ${next.first}"; clues += structure(next.second); clues += fields(next.second) }
         home.header("Server")?.let { clues += "server: ${it.take(60)}" }
         Regex("<title>([^<]{1,80})", RegexOption.IGNORE_CASE).find(home.text)?.let { clues += "title: ${it.groupValues[1].trim()}" }
         clues += structure(home.text)
-        Regex("<input[^>]+(?:id|name)=[\"']([A-Za-z0-9_.-]{1,40})", RegexOption.IGNORE_CASE).findAll(home.text).take(15).forEach { clues += "field: ${it.groupValues[1]}" }
+        clues += fields(home.text)
         val to = pointsTo(home.text, host, real); if (to != null) clues += "names another door: ${to.substringBefore(":")} port ${java.net.URL(to).let { if (it.port > 0) it.port else it.defaultPort }}"
         val hits = if (one && !insist) emptyList() else ask(h)
-        return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList(), onePage = one, to = to)
+        return Found(real, true, hits.firstOrNull()?.first, hits.firstOrNull()?.second, hits.drop(1), clues.distinct(), h.log.toList(), onePage = one, signs = ra.Identify.page(next?.second ?: home.text, home.header("WWW-Authenticate")) + listOfNotNull(home.header("Server")?.let { ra.Identify.Clue("The name of its web server", it.take(60), 30) }), to = to)
     }
 
     /** First those that show themselves on one or two pages. A sure answer ends it, because many odd questions can upset a router. */
     private fun ask(h: Http): List<Pair<Family, Match>> {
         val hits = ArrayList<Pair<Family, Match>>()
-        for (f in listOf(HuaweiFiberFamily, FiberHomeFamily) + (all - setOf(HuaweiFiberFamily, FiberHomeFamily))) {
+        val quick = listOf(HuaweiFiberFamily, FiberHomeFamily, RealtekDslFamily)
+        for (f in quick + (all - quick.toSet())) {
             try { f.detect(h)?.let { hits += f to it } } catch (e: Exception) { }
             if (hits.lastOrNull()?.second?.confidence ?: 0 >= 95) break
         }
@@ -71,6 +79,8 @@ object Families {
         val http = Http(base, open, 4000); val out = LinkedHashSet<String>()
         val home = try { http.get("/").text } catch (e: IOException) { return emptyList() }
         val files = structure(home).filter { it.startsWith("file: ") && !it.endsWith(".css") }.map { it.substring(6) }.filter { f -> !f.startsWith("//") && "://" !in f && listOf("jquery", "polyfill", "babel", "bootstrap").none { it in f.lowercase() } }.take(4)
+        // The page that every visitor is sent to says more than the few words that send them there.
+        door(home)?.let { d -> try { http.get(d).takeIf { it.code == 200 }?.let { d to it.text } } catch (e: IOException) { null } }?.let { (d, t) -> for (s in all("(?:action|location)\\s*=\\s*[\"']?/?([\\w./-]{3,50})", t, 20)) out += "${d.substringAfterLast('/')}: $s" }
         for ((n, t) in listOf("home" to home) + files.mapNotNull { f -> try { http.get(f, mapOf("Referer" to "$base/")).takeIf { it.code == 200 }?.let { f to it.text } } catch (e: IOException) { null } }) {
             for (s in all("[\"'`]((?:\\.{0,2}/)?(?:cgi-bin|api|cgi|rest|ubus|goform|boaform|ajax|data|webservice)[\\w./-]{0,50})", t, 25)) out += "${n.substringAfterLast('/')}: $s"
             for (s in all("[\"'`]((?:get|set|do)_[a-z0-9_]{3,40})[\"'`]", t, 25)) out += "${n.substringAfterLast('/')}: $s"

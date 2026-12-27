@@ -27,8 +27,11 @@ Each adapter says what it can do in `caps`, and the screens show only that. None
 | OpenWrt | yes | yes | yes | yes |
 | MikroTik | yes | yes | yes | yes |
 | Xiaomi | yes | yes | yes | yes |
+| DSL modem routers with Realtek pages (TP-Link TD-W8961N v5 and similar) | devices, line speed | yes, on Wi-Fi only | no | no |
 | Huawei fibre (EchoLife HG8145V5 and similar) | yes | yes, up to 8, if the account may open the page | yes | yes |
 | FiberHome (HG6145 series) | yes | only with the administrator's account | yes | yes |
+
+A router that isn't in the table still gets the heat map, the checks and the speed test. If it has UPnP on, the app also counts the data of the whole home. `Identify.kt` works out the likely brand and model from what a router tells everyone on its Wi-Fi.
 
 To add one: implement `Family` and `RouterAdapter`, list it in `Families.kt`, and write a simulated router with tests in `core/src/test`. The in-app "Router check" report gives the facts that are needed.
 

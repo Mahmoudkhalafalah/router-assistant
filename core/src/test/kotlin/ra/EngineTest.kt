@@ -16,14 +16,14 @@ class EngineTest {
     /** Every simulated router must be recognised as itself, without a sign-in or a change. */
     @Test fun recognisesEachRouter() {
         val sims: List<Pair<String, () -> Sim>> = listOf("zte-new" to { ZteNewSim() }, "zte-new" to { ZteNewSim(cousin = true) }, ZteVueFamily.id to { ZteVueSim() }, ZteOldFamily.id to { ZteOldSim() }, HuaweiHomeFamily.id to { HuaweiHomeSim() }, HuaweiHomeFamily.id to { HuaweiHomeSim(newer = true) },
-            HuaweiMobileFamily.id to { HuaweiMobileSim() }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.CLASSIC) }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.SG) }, OpenWrtFamily.id to { OpenWrtSim() }, MikroTikFamily.id to { MikroTikSim() }, XiaomiFamily.id to { XiaomiSim() }, FiberHomeFamily.id to { FiberHomeSim() }, HuaweiFiberFamily.id to { HuaweiFiberSim() }, FiberHomeFamily.id to { FiberHomeSim(profile = "ALGERIA_TELECOM", model = "HG6145F1") }) + GdprSimKind.values().map { k -> TpLinkGdprFamily.id to { TpLinkGdprSim(k) } }
+            HuaweiMobileFamily.id to { HuaweiMobileSim() }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.CLASSIC) }, TpLinkArcherFamily.id to { TpLinkArcherSim(LuciKind.SG) }, OpenWrtFamily.id to { OpenWrtSim() }, MikroTikFamily.id to { MikroTikSim() }, XiaomiFamily.id to { XiaomiSim() }, FiberHomeFamily.id to { FiberHomeSim() }, HuaweiFiberFamily.id to { HuaweiFiberSim() }, RealtekDslFamily.id to { RealtekDslSim() }, FiberHomeFamily.id to { FiberHomeSim(profile = "ALGERIA_TELECOM", model = "HG6145F1") }) + GdprSimKind.values().map { k -> TpLinkGdprFamily.id to { TpLinkGdprSim(k) } }
         for ((id, make) in sims) make().use { s -> val f = Families.find(s.base.removePrefix("http://")) { it.openConnection() as java.net.HttpURLConnection }; assertEquals(id, f.family?.id, "${s.javaClass.simpleName} others=${f.others.map { it.first.id }}") }
     }
 
     /** The same path that a person takes, on each router: find, sign in, look, advice, report. */
     @Test fun wholePathOnEachRouter() {
         val sims: List<Triple<String, String?, () -> Sim>> = listOf(Triple("zte-new", null) { ZteNewSim() }, Triple(ZteVueFamily.id, null) { ZteVueSim() }, Triple(ZteOldFamily.id, null) { ZteOldSim() }, Triple(HuaweiHomeFamily.id, null) { HuaweiHomeSim() }, Triple(HuaweiMobileFamily.id, null) { HuaweiMobileSim() },
-            Triple(TpLinkArcherFamily.id, null) { TpLinkArcherSim() }, Triple(TpLinkGdprFamily.id, null) { TpLinkGdprSim(GdprSimKind.values().first()) }, Triple(OpenWrtFamily.id, null) { OpenWrtSim() }, Triple(MikroTikFamily.id, null) { MikroTikSim() }, Triple(XiaomiFamily.id, null) { XiaomiSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim(account = 2) }, Triple(HuaweiFiberFamily.id, "owner") { HuaweiFiberSim() })
+            Triple(TpLinkArcherFamily.id, null) { TpLinkArcherSim() }, Triple(TpLinkGdprFamily.id, null) { TpLinkGdprSim(GdprSimKind.values().first()) }, Triple(OpenWrtFamily.id, null) { OpenWrtSim() }, Triple(MikroTikFamily.id, null) { MikroTikSim() }, Triple(XiaomiFamily.id, null) { XiaomiSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim() }, Triple(FiberHomeFamily.id, "owner") { FiberHomeSim(account = 2) }, Triple(HuaweiFiberFamily.id, "owner") { HuaweiFiberSim() }, Triple(RealtekDslFamily.id, "owner") { RealtekDslSim() })
         for ((id, user, make) in sims) make().use { s ->
             val e = engine(phone(s)); try {
                 e.signIn(id, user = user)
@@ -59,6 +59,19 @@ class EngineTest {
         r().let { assertTrue("can't tell which router" in it && "last check: this is the first" in it, it); assertFalse("Home" in it, it) }; assertTrue("last check: yes" in r())
         p.now = p.now.copy(ssid = "Cafe"); r().let { assertTrue("last check: no" in it, it); assertFalse("Cafe" in it, it) }; p.now = p.now.copy(ssid = null); assertTrue("hides its name" in r()); assertEquals(true, e.o("router.find")["onePage"]); e.close()
     }
+    /** Without a sign-in, such a router still tells how much the whole home uses. */
+    @Test fun countsOnAnUnknownRouter(): Unit = UnknownSim().use { s -> HuaweiFiberSim().use { known ->
+        var at: Sim = s; val p = object : FakePhone("192.168.1.1") { override fun open(url: java.net.URL) = java.net.URL((if (url.port > 0) "http://127.0.0.1:${url.port}" else at.base) + url.file).openConnection() as java.net.HttpURLConnection }
+        val e = Engine(p, zone = { ZoneId.of("Africa/Cairo") }, find = { h -> Families.find(h, p::open) }, gate = { h -> if (at === s) s.gate(p::open)(h) else null })
+        val f = e.o("router.find"); assertNull(f["family"]); assertEquals("ADSL Modem", f["model"]); assertEquals(true, f["counts"]); assertEquals(false, (e.o("state")["router"] as Obj)["open"])
+        val r = e.o("report.make").s("text")!!; assertTrue("service (maker): ACME CORP." in r.lines().take(8).joinToString("\n") && "Best guess: ACME CORP. X1, only a hint" in r && "leads to: /start.html" in r && "start.html: goform/enter" in r, r); assertFalse("12345678" in r, r)
+        e.o("router.keep"); (e.o("state")["router"] as Obj).let { assertEquals(true, it["open"]); assertEquals(false, it["set"]); assertEquals("ACME CORP. X1", it["model"]) }
+        p.time += 60_000; s.down += 300_000_000; assertEquals(300_000_000L, e.o("usage.get", "days" to 7).objs("days").sumOf { it.l("wan") ?: 0 }); p.time += 300_000; s.down += 100_000_000; e.watch(); assertEquals(400_000_000L, e.o("usage.get", "days" to 7).objs("days").sumOf { it.l("wan") ?: 0 }); assertEquals(true, e.o("router.open")["connected"])
+        // Another Wi-Fi: nothing is counted there, and a router there becomes a home of its own.
+        at = known; p.now = p.now.copy(ssid = "Second"); e.o("usage.get"); e.signIn(HuaweiFiberFamily.id, user = "owner"); assertEquals(2, e.o("state").objs("homes").size); assertEquals(0L, e.o("usage.get", "days" to 7).objs("days").sumOf { it.l("wan") ?: 0 })
+        at = s; p.now = p.now.copy(ssid = "Home"); assertEquals(true, (e.o("state")["router"] as Obj)["open"]); assertEquals("NO_ROUTER", assertFailsWith<Engine.Problem> { e.o("devices.list") }.code); assertEquals(400_000_000L, e.o("usage.get", "days" to 7).objs("days").sumOf { it.l("wan") ?: 0 })
+        e.o("router.forget"); assertEquals(false, (e.o("state")["router"] as Obj)["open"]); s.counts = false; assertEquals("OTHER", assertFailsWith<Engine.Problem> { e.o("router.keep") }.code); e.close()
+    } }
     /** Two homes with one router address each keep their own router, password, devices and changes. */
     @Test fun twoHomes(): Unit = FiberHomeSim().use { a -> HuaweiFiberSim().use { b ->
         var at: Sim = a; val p = object : FakePhone("192.168.1.1") { override fun open(url: java.net.URL) = java.net.URL(at.base + url.file).openConnection() as java.net.HttpURLConnection }

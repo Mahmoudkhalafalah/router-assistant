@@ -16,10 +16,10 @@ import kotlin.concurrent.withLock
 
 /** The watch and its messages are for the phone as a whole, whatever home it is in. */
 private val SHARED = setOf("monitor", "minutes", "alertNew", "alertOutage", "alertQuota", "lastWatch", "watchNote", "checkedOn")
-const val VERSION = "1.3.0"
+const val VERSION = "1.4.0"
 
 /** Everything the screens and the background watch can ask for. The answers are plain maps, ready for JSON. */
-class Engine(private val phone: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com", updateBase: String = UPDATES) {
+class Engine(private val phone: Platform, val demo: Boolean = false, private val find: ((String) -> Families.Found)? = if (demo) { h -> Families.Found("http://$h", true, DemoFamily, ra.router.Match(100, "Demo", "Home Router AX"), emptyList(), emptyList(), emptyList()) } else null, private val zone: () -> ZoneId = { ZoneId.systemDefault() }, private val speedBase: String = "https://speed.cloudflare.com", updateBase: String = UPDATES, private val gate: ((String) -> Igd?)? = null) {
     class Problem(message: String, val code: String) : Exception(message)
 
     private val homes = Homes(phone); val p: Platform = homes
@@ -60,12 +60,14 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         w.ssid == s.s("homeSsid") || (s["netNames"] as? List<*>)?.any { it.toString() == w.ssid } == true -> 2
         else -> 0
     }
+    /** A home with a router, or one whose router only counts its data for everyone. */
+    private fun used(s: Obj) = s.s("family") != null || s.b("openOnly") == true
     /** Goes to the home of this Wi-Fi, if the app knows it. Many homes share one router address, so without a name only a single fit counts. */
     private fun settle() {
         if (demo) return
         val w = phone.wifi(); if (!w.connected || fits(settings(), w) == 2) return
         val all = homes.all(); if (all.size < 2) return
-        val fit = all.map { it to fits(homes.settings(it), w) }.filter { it.second > 0 && homes.settings(it.first).s("family") != null }
+        val fit = all.map { it to fits(homes.settings(it), w) }.filter { it.second > 0 && homes.settings(it.first).let(::used) }
         val to = fit.firstOrNull { it.second == 2 } ?: fit.singleOrNull() ?: return
         if (to.first != homes.now) go(to.first)
     }
@@ -84,7 +86,9 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         "router.find" -> findRouter(a.s("host"))
         "router.login" -> login(a)
         "router.logout" -> lock.withLock { release(); password = null; p.setSecret("router", null); set("remember" to false); mapOf("ok" to true) }
-        "router.forget" -> { lock.withLock { release(); password = null; p.setSecret("router", null) }; set("family" to null, "base" to null, "user" to null, "model" to null, "remember" to false, "badPassword" to false); if (homes.all().none { homes.settings(it).s("family") != null }) set("monitor" to false); mapOf("ok" to true) }
+        "router.forget" -> { lock.withLock { release(); password = null; p.setSecret("router", null) }; set("openOnly" to false, "family" to null, "base" to null, "user" to null, "model" to null, "remember" to false, "badPassword" to false); if (homes.all().none { used(homes.settings(it)) }) set("monitor" to false); mapOf("ok" to true) }
+        "router.keep" -> keep()
+        "router.open" -> open()
         "router.status" -> status()
         "router.reboot" -> { withRouter { it.reboot(); release() }; log("Router restarted", null, null, null); mapOf("ok" to true) }
         "router.families" -> Families.all.map { f -> mapOf("id" to f.id, "label" to f.label, "models" to f.reported, "tested" to f.testedOn, "can" to f.possible.map { it.name }, "user" to f.defaultUser, "asksUser" to f.asksUser) }
@@ -173,15 +177,31 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         val i = openIgd(h)
         return mapOf("host" to h, "base" to f.base, "reachable" to f.reachable, "error" to f.error, "family" to f.family?.id, "label" to f.family?.label, "model" to (f.match?.model ?: i?.model), "confidence" to f.match?.confidence,
             "user" to f.family?.defaultUser, "asksUser" to (f.family?.asksUser ?: true), "can" to f.family?.possible?.map { it.name }, "tested" to f.family?.testedOn, "reported" to f.family?.reported,
-            "maker" to i?.maker, "onePage" to f.onePage, "upnp" to (i != null), "secure" to f.base.startsWith("https"), "wifi" to w.ssid, "known" to (settings().s("base") == f.base))
+            "maker" to i?.maker, "onePage" to f.onePage, "guess" to (if (demo) null else view(guess(f, i, w))), "upnp" to (i != null), "secure" to f.base.startsWith("https"), "hidden" to (!demo && w.bssid == null), "counts" to (i != null && (demo || i.status().rx != null)), "wifi" to w.ssid, "known" to (settings().s("base") == f.base))
     }
     private var lastFound: Families.Found? = null
     /** For the router check, when the last sign-in failed. */
     private var lastTry: List<String>? = null
     private fun privateHost(h: String): Boolean { val b = h.substringBefore(":").split(".").map { it.toIntOrNull() ?: return h.endsWith(".local") || h.endsWith(".home") || h.endsWith(".lan") || '.' !in h }; return b.size == 4 && (b[0] == 10 || b[0] == 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] in 16..31 || b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] in 64..127) }
 
+    /** Everything the router tells without a sign-in, and what that makes of it. */
+    private fun guess(f: Families.Found?, i: Igd?, w: WifiNow): Identify.Guess {
+        val c = ArrayList<Identify.Clue>(); fun add(from: String, t: String?, n: Int) { if (!t.isNullOrBlank() && t.length > 1) c += Identify.Clue(from, t.trim().take(60), n) }
+        if (i != null) { add("Its open network service (maker)", i.maker, 65); add("Its open network service (model)", i.model, 65); add("Its open network service (model)", i.number, 40); add("Its open network service (text)", i.about, 40) }
+        w.bssid?.let { b ->
+            p.says(b).let { s -> add("Its Wi-Fi signal (maker)", s["maker"], 65); add("Its Wi-Fi signal (model)", s["model"], 65); add("Its Wi-Fi signal (model)", s["number"], 40) }
+            // Second networks get an address that differs from the first only in one bit.
+            val own = tracker.vendor(b); val base = if (own == null && privateMac(b)) "%02X".format(b.take(2).toInt(16) and 0xFD) + b.drop(2) else b
+            (own ?: tracker.vendor(base))?.let { add("The maker of its Wi-Fi address", it, if (own != null) 55 else 40) }
+        }
+        f?.match?.model?.let { add("Its page, as the app knows it (model)", it, 100) }; c += f?.signs ?: emptyList()
+        return Identify.guess(c)
+    }
+    private fun view(g: Identify.Guess): Obj = mapOf("brand" to g.brand, "model" to g.model, "chip" to g.chip, "sure" to g.sure, "clues" to g.clues.distinctBy { it.from + it.text }.take(10).map { mapOf("from" to it.from.substringBefore(" ("), "text" to it.text) })
+
     private fun openIgd(host: String): Igd? {
         if (demo) return null
+        if (gate != null) return gate.invoke(host)
         if (igd != null && p.now() - igdAt < 600_000) return igd
         if (igdAt != 0L && p.now() - igdAt < 60_000) return null
         igdAt = p.now()
@@ -200,12 +220,12 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         try { r.login(user, pass); lastTry = null } catch (e: RouterException) { lastTry = listOf("Kind chosen: ${family.label}", "Said: ${e.message}", "User name given: ${if (user.isBlank()) "no" else "yes"}") + h.log; if (e.code == RouterException.Code.WRONG_PASSWORD) set("badPassword" to true); throw e }
         val w = p.wifi()
         // A router on another Wi-Fi than this home's is another home, unless it is the same one under its other name.
-        if (!demo && settings().s("family") != null && atHome(w) == false && !(settings().s("family") == family.id && settings().s("homeSsid")?.let { old -> try { Cap.WIFI in r.caps && r.networks().any { it.ssid == old } } catch (e: RouterException) { false } } == true)) go(homes.fresh())
+        if (!demo && used(settings()) && atHome(w) == false && !(settings().s("family") == family.id && settings().s("homeSsid")?.let { old -> try { Cap.WIFI in r.caps && r.networks().any { it.ssid == old } } catch (e: RouterException) { false } } == true)) go(homes.fresh())
         adapter = r; http = h; password = pass; lastUse = p.now()
         val remember = a.b("remember") == true
         p.setSecret("router", if (remember) pass else null)
         val info = try { r.info() } catch (e: RouterException) { RouterInfo(null, null, null) }
-        set("family" to family.id, "base" to base, "user" to user, "remember" to remember, "model" to listOfNotNull(info.brand, info.model).joinToString(" ").ifEmpty { family.label }, "badPassword" to false, "homeSsid" to w.ssid, "homeGateway" to w.gateway, "caps" to r.caps.map { it.name })
+        set("openOnly" to false, "family" to family.id, "base" to base, "user" to user, "remember" to remember, "model" to listOfNotNull(info.brand, info.model).joinToString(" ").ifEmpty { try { guess(lastFound?.takeIf { it.base == base }, w.gateway?.let { openIgd(it) }, w).takeIf { it.brand != null }?.let { listOfNotNull(it.brand, it.model).joinToString(" ") } } catch (e: Exception) { null } ?: family.label.substringBefore(" (") }, "badPassword" to false, "homeSsid" to w.ssid, "homeGateway" to w.gateway, "caps" to r.caps.map { it.name })
         status()
     }
 
@@ -236,7 +256,7 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
 
     private fun state(): Obj {
         val s = settings(); val w = p.wifi(); val today = tracker.day(p.now()); val out = tracker.list("outages")
-        return mapOf("version" to VERSION, "demo" to demo, "wifi" to wifi(w), "home" to atHome(w), "homes" to homes.all().mapNotNull { h -> homes.settings(h).let { o -> if (o.s("family") == null) null else mapOf("model" to (o.s("model") ?: family(o.s("family"))?.label), "wifi" to o.s("homeSsid"), "now" to (h == homes.now)) } }, "router" to mapOf("set" to (s.s("family") != null), "family" to s.s("family"), "label" to family(s.s("family"))?.label, "model" to s.s("model"), "base" to s.s("base"), "user" to s.s("user"), "ready" to (adapter != null || password != null || p.secret("router") != null && s.b("badPassword") != true), "remember" to (s.b("remember") == true), "caps" to caps().map { it.name }),
+        return mapOf("version" to VERSION, "demo" to demo, "wifi" to wifi(w), "home" to atHome(w), "homes" to homes.all().mapNotNull { h -> homes.settings(h).let { o -> if (!used(o)) null else mapOf("model" to (o.s("model") ?: family(o.s("family"))?.label), "wifi" to o.s("homeSsid"), "now" to (h == homes.now)) } }, "router" to mapOf("set" to (s.s("family") != null), "open" to (s.b("openOnly") == true), "family" to s.s("family"), "label" to family(s.s("family"))?.label, "model" to s.s("model"), "base" to s.s("base"), "user" to s.s("user"), "ready" to (adapter != null || password != null || p.secret("router") != null && s.b("badPassword") != true), "remember" to (s.b("remember") == true), "caps" to caps().map { it.name }),
             "today" to tracker.used("wan", today)[2].let { wan -> if (wan > 0) wan else tracker.summary(today, today).objs("devices").sumOf { it.l("total") ?: 0 } }, "quota" to quota(), "watch" to (s.b("monitor") == true), "lastWatch" to s.l("lastWatch"), "outage" to out.lastOrNull()?.takeIf { it["end"] == null }, "outages7" to outages7(), "newDevices" to tracker.known().count { it.value.b("new") == true && it.value.b("trusted") != true })
     }
     private fun outages7() = tracker.list("outages").count { (it.l("start") ?: 0) > p.now() - 7 * 86400_000L && ((it.l("end") ?: p.now()) - (it.l("start") ?: 0)) >= 60_000 }
@@ -256,6 +276,20 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         val host = settings().s("base")?.let { java.net.URL(it).host } ?: p.wifi().gateway ?: return a
         val u = openIgd(host)?.let { try { it.status() } catch (e: Exception) { null } } ?: return a
         return (a ?: WanInfo(u.connected)).let { WanInfo(it.connected ?: u.connected, it.type, it.ip ?: u.ip, it.uptimeSec ?: u.uptimeSec, it.dns, u.rx, u.tx, it.downKbps, it.upKbps, it.lineDownKbps ?: u.lineDownKbps, it.lineUpKbps ?: u.lineUpKbps, it.lastError ?: u.lastError) }
+    }
+
+    /** For a router that the app can't sign in to, but that counts the data of the whole home for everyone on its Wi-Fi. */
+    private fun keep(): Obj = lock.withLock {
+        val w = needWifi(); val i = w.gateway?.let { openIgd(it) }; if (i == null || i.status().rx == null) throw Problem("This router doesn't tell how much data the home uses.", "OTHER")
+        if (used(settings()) && atHome(w) == false) go(homes.fresh())
+        if (settings().s("family") == null) { set("openOnly" to true, "model" to named(i, w), "homeSsid" to w.ssid, "homeGateway" to w.gateway); countOpen() }
+        open()
+    }
+    private fun named(i: Igd, w: WifiNow) = guess(lastFound?.takeIf { java.net.URL(it.base).host == w.gateway }, i, w).let { g -> if (g.brand != null) listOfNotNull(g.brand, g.model).joinToString(" ") else i.model ?: "" }.ifEmpty { "Router" }.take(60)
+    private fun open(): Obj { val w = p.wifi(); val i = w.gateway?.let { openIgd(it) }?.status() ?: return mapOf("answers" to false); return mapOf("answers" to true, "connected" to i.connected, "uptime" to i.uptimeSec, "down" to i.rx, "up" to i.tx, "lineDown" to i.lineDownKbps, "lineUp" to i.lineUpKbps) }
+    private fun countOpen() {
+        val s = settings(); if (s.b("openOnly") != true || atHome(p.wifi()) != true) return
+        val i = p.wifi().gateway?.let { openIgd(it) }?.status() ?: return; if (i.rx != null) tracker.usage(listOf(Triple("wan", listOf(i.rx, i.tx, null), i.uptimeSec)), p.now())
     }
 
     // Devices
@@ -379,6 +413,7 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
     private fun hourPart(t: Long) = Instant.ofEpochMilli(t).atZone(zone()).toLocalTime().toSecondOfDay() / 86400.0
 
     private fun usage(days: Int): Obj {
+        if (!demo) try { countOpen() } catch (e: Exception) { }
         val today = tracker.day(p.now()); val from = if (days <= 0) period(today).first else today.minusDays(days - 1L); val s = tracker.summary(from, today); val known = tracker.known()
         return s + mapOf("from" to from.toString(), "to" to today.toString(), "quota" to quota(), "caps" to caps().map { it.name }, "devices" to s.objs("devices").map { d -> val m = d.s("mac")!!; val k = known[m]; d + mapOf("name" to (k?.s("name") ?: k?.s("host")), "vendor" to tracker.vendor(m), "kind" to (k?.s("kind") ?: Tracker.kind(k?.s("host"), tracker.vendor(m)))) })
     }
@@ -443,6 +478,7 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
             if (s.b("alertOutage") != false) { val min = ((now - (o.l("start") ?: now)) / 60000); if (k == "up" && min >= 1) p.notify("internet", "The internet is back", if (o.b("about") == true) "It was down for a while." else "It was down for about $min minutes.") else if (k == "down") p.notify("internet", "The internet is down", "Your Wi-Fi works, but nothing comes back from the internet.") }
         }
         var note = "ok"
+        if (s.b("openOnly") == true) try { countOpen() } catch (e: Exception) { note = "The router didn't tell its counters" }
         if (s.s("family") != null) try {
             withRouter { r ->
                 val (_, fresh) = look(r)
@@ -509,13 +545,18 @@ class Engine(private val phone: Platform, val demo: Boolean = false, private val
         if (demo) return mapOf("text" to "This is the demo, so there is no router to check.\n\nJoin your home Wi-Fi and leave the demo to make a real report.", "family" to null)
         val w = p.wifi(); val b = StringBuilder(); fun l(k: String, v: Any?) { b.append(k).append(": ").append(v ?: "not known").append('\n') }
         val f = w.gateway?.let { g -> find?.invoke(g) ?: Families.find(settings().s("base")?.takeIf { atHome(w) != false }?.let { java.net.URL(it).host } ?: g, p::open) }
-        b.append("Router check, Router Assistant $VERSION\n\n")
+        b.append("Router check, Router Assistant $VERSION\n\n"); val i = w.gateway?.let { openIgd(it) }
+        val g = guess(f, i, w); l("Best guess", if (g.brand == null) "brand not known" + (g.model?.let { ", model $it" } ?: "") else listOfNotNull(g.brand, g.model).joinToString(" ") + ", " + mapOf("sure" to "almost sure", "likely" to "likely", "maybe" to "only a hint")[g.sure])
+        if (g.chip != null) l("Its chip or software is from", g.chip + ", which isn't the brand")
+        g.clues.distinctBy { it.from + it.text }.take(12).forEach { l("  " + it.from, it.text) }
+        if (w.bssid == null) b.append("  Android hid the Wi-Fi's address. With location allowed, the app can name its maker.\n") else if (g.clues.none { it.from.startsWith("The maker of") }) l("  The maker of its Wi-Fi address", "not in the app's list" + if (privateMac(w.bssid)) ", made up by the router" else ", starts with ${w.bssid.take(8)}")
+        b.append('\n')
         l("Kind", f?.family?.let { "${it.label} (${f.match!!.confidence}%: ${f.match.evidence})" } ?: if (f?.reachable == true) "not recognised" else "no answer: ${f?.error}")
         f?.others?.forEach { l("Also possible", it.first.label) }
         if (f?.onePage == true && f.family == null) b.append("Every address gave the same page, so the app can't tell which router this is. It may be a notice, a sign-in page of the Wi-Fi, or another box than your router.\n")
         val name = w.ssid; val before = settings().s("checkedOn"); l("Same Wi-Fi as the last check", if (name == null) "can't tell, Android hides its name from the app" else if (before == null) "this is the first" else if (name == before) "yes" else "no"); if (name != null) set("checkedOn" to name)
         l("Page", f?.base?.substringBefore(":")); f?.clues?.forEach { b.append("  ").append(hide(it)).append('\n') }
-        val i = w.gateway?.let { openIgd(it) }; l("UPnP", if (i == null) "no answer" else listOfNotNull(i.maker, i.model).joinToString(" ")); if (i != null) i.status().let { l("  counts data", it.rx != null); l("  says connected", it.connected) }
+        l("UPnP", if (i == null) "no answer" else "answers"); if (i != null) i.status().let { l("  counts data", it.rx != null); l("  says connected", it.connected) }
         f?.log?.forEach { b.append("  ").append(it).append('\n') }
         if (f != null && f.reachable && f.family == null) Families.study(f.base, p::open).let { if (it.isNotEmpty()) { b.append("Services its files name\n"); it.forEach { s -> b.append("  ").append(s).append('\n') } } }
         lastTry?.let { b.append("\nLast sign-in failed\n"); it.forEach { s -> b.append("  ").append(s).append('\n') } }

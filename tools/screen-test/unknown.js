@@ -1,0 +1,4 @@
+const { open } = require('./h'); const kind = process.argv[2]; (async () => { const p = await open('http://127.0.0.1:8241'); const { q, click, until, idle, sleep } = p; const T = e => e.textContent.replace(/\s+/g, ' ');
+  await until(() => q('.hero h1'), 'home'); await idle(); await click('[data-act=connect]'); await until(() => q('#cf'), 'found', 9000); console.log(kind, 'sheet:', T(q('#sheetBody')).slice(0, 1500)); p.snap(kind + '-find');
+  if (kind === 'unknown') { await click('[data-act=keep]'); await until(() => /Internet/.test(q('h1').textContent), 'net'); await idle(); await sleep(400); console.log('net:', T(p.visible()).slice(0, 260)); await click('#nav [data-tab=router]'); await sleep(900); console.log('router:', T(p.visible())); p.snap('unknown-router'); }
+  console.log(p.errors); process.exit(p.errors.length ? 1 : 0) })().catch(e => { console.log('FAILED', e.stack); process.exit(1) });

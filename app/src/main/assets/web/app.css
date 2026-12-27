@@ -107,6 +107,7 @@ textarea { min-height: 220px; font: 13px/1.5 ui-monospace, monospace; }
 .empty .badge { width: 56px; height: 56px; border-radius: 18px; } .empty .badge svg { width: 28px; height: 28px; }
 .note { display: flex; gap: 10px; background: var(--soft); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--ink-2); } .note.bad { background: var(--bad-soft); color: var(--bad); } .note.mid { background: var(--mid-soft); color: var(--mid); } .note svg { width: 20px; height: 20px; }
 .spin { width: 22px; height: 22px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: r .8s linear infinite; flex: none; } @keyframes r { to { transform: rotate(1turn); } }
+ul.plain { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
 .notes { max-height: 40vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; } .notes ul { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
 ol.steps { padding: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 10px; } ol.steps li { counter-increment: s; display: flex; gap: 12px; } ol.steps li::before { content: counter(s); width: 26px; height: 26px; border-radius: 26px; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; display: grid; place-items: center; flex: none; }
 
